@@ -1,0 +1,515 @@
+// MoireDesk: an interactive moiré wallpaper. A menu-bar app with no Dock icon.
+//
+// One borderless, click-through window per screen sits just above the system wallpaper and
+// below the desktop icons, on every Space. Each window holds two Metal layers:
+//   - the background, drawn once (and again after display changes or wake);
+//   - a small square around the cursor, redrawn only while the colours are shifting.
+// Nothing runs while the cursor is still and the colours have settled, or while the cursor is
+// over an app window: the frame loop pauses and waits for the next mouse move. The frame loop is
+// timed by the screen the cursor is on, so frames line up with that screen's refresh.
+//
+// Spin style (the default): the whole screen's colours turn all the time, so
+// the background layer is redrawn every frame and the square is not used. Frame rate: 60 while
+// the cursor moves over the desktop, 30 while it rests there, 15 while it is over app windows.
+// Nothing is drawn while the screens sleep or are locked, the screensaver runs, or a screen is
+// fully covered.
+
+import AppKit
+import Metal
+import QuartzCore
+import ServiceManagement
+
+// MARK: - One screen
+
+final class DeskScreen {
+    let screen: NSScreen
+    let displayID: CGDirectDisplayID
+    let frame: CGRect               // global points
+    let scale: CGFloat
+    let pixelW: Int, pixelH: Int
+    let window: NSWindow
+    private let gpu: MoireGPU
+    private let background = CAMetalLayer()
+    private let overlay = CAMetalLayer()
+    private let side: Int           // overlay square, pixels
+    private var band: MTLTexture?
+    private var extra: MTLTexture?          // spin: each pixel's own extra turn
+    private var overlayShown = false
+    private var everVisible = false
+
+    init(screen: NSScreen, settings: MoireSettings, gpuFor: (CGDirectDisplayID) throws -> MoireGPU) throws {
+        self.screen = screen
+        frame = screen.frame
+        scale = screen.backingScaleFactor
+        pixelW = Int((frame.width * scale).rounded())
+        pixelH = Int((frame.height * scale).rounded())
+        let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
+        displayID = id
+        gpu = try gpuFor(id)
+        side = Int((CGFloat(settings.extent) * scale).rounded(.up)) * 2 + 4
+
+        window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.setFrame(frame, display: false)
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        window.ignoresMouseEvents = true
+        window.isOpaque = true
+        window.hasShadow = false
+        window.backgroundColor = .black
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+
+        let root = CALayer()
+        root.backgroundColor = CGColor(gray: 0, alpha: 1)
+        let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        view.layer = root                       // layer-hosting: we own the layer tree
+        view.wantsLayer = true
+        window.contentView = view
+
+        for l in [background, overlay] {
+            l.device = gpu.device
+            l.pixelFormat = .bgra8Unorm
+            l.framebufferOnly = true
+            l.contentsScale = scale
+            l.magnificationFilter = .nearest    // 1:1 pixels; the moiré depends on it
+            l.minificationFilter = .nearest
+            l.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+            l.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "hidden": NSNull(), "contents": NSNull()]
+        }
+        background.isOpaque = true
+        background.frame = root.bounds
+        background.drawableSize = CGSize(width: pixelW, height: pixelH)
+        background.maximumDrawableCount = 3     // spin redraws it every frame
+        overlay.isOpaque = false
+        overlay.presentsWithTransaction = true      // keep its position and content in step
+        overlay.drawableSize = CGSize(width: side, height: side)
+        overlay.maximumDrawableCount = 3
+        overlay.isHidden = true
+        root.addSublayer(background)
+        root.addSublayer(overlay)
+
+        window.orderFrontRegardless()
+    }
+
+    private func uniforms(_ s: MoireSettings) -> MoireUniforms {
+        var u = MoireUniforms(s, scale: scale)
+        u.originX = Float(frame.minX)
+        u.originY = Float(frame.maxY)
+        u.texW = Float(pixelW)
+        u.texH = Float(pixelH)
+        return u
+    }
+
+    /// Draws the still background once and keeps each pixel's band value for the overlay.
+    /// Spin: also makes the extra-turn texture (kept when only the colours change).
+    func drawBackground(_ s: MoireSettings) {
+        guard let band = gpu.makeBandTexture(width: pixelW, height: pixelH),
+              let drawable = background.nextDrawable(),
+              let cb = gpu.queue.makeCommandBuffer() else { NSLog("MoireDesk: background setup failed"); return }
+        self.band = band
+        if s.style == .spin && extra == nil {
+            extra = gpu.makeSpinTexture(cb, width: pixelW, height: pixelH)
+            if gpu.spinStepPSO == nil { NSLog("MoireDesk: this GPU can't write textures in place; the cursor won't speed up the spin") }
+        }
+        gpu.encodeBase(cb, color: drawable.texture, band: band, uniforms: uniforms(s), palette: MoireGPU.palette(s))
+        cb.present(drawable)
+        cb.commit()
+    }
+
+    /// Is any of this screen's desktop visible? (Until the window has once reported itself
+    /// visible, assume it is, in case macOS never reports it for a desktop-level window.)
+    var isShown: Bool {
+        let v = window.occlusionState.contains(.visible)
+        if v { everVisible = true }
+        return v || !everVisible
+    }
+
+    /// Spin: adds `amount` cycles of extra turn around the cursor (if it reaches this screen),
+    /// then redraws the whole screen with the whole-screen turn `turn` (cycles).
+    func drawSpin(turn: Double, cursor p: CGPoint, amount: Double, settings s: MoireSettings) {
+        guard let band, let extra, let drawable = background.nextDrawable(), let cb = gpu.queue.makeCommandBuffer() else { return }
+        if amount > 0, touches(p, radius: CGFloat(s.extent)) {
+            gpu.encodeSpinStep(cb, extra: extra, cx: Float((p.x - frame.minX) * scale), cy: Float((frame.maxY - p.y) * scale),
+                               sizePx: s.spinSize * Float(scale), reachPx: s.extent * Float(scale), amount: Float(amount))
+        }
+        var u = uniforms(s)
+        u.spinG = Float(turn)
+        gpu.encodeSpinShow(cb, target: drawable.texture, band: band, extra: extra, uniforms: u, palette: MoireGPU.palette(s))
+        cb.present(drawable)
+        cb.commit()
+    }
+
+    /// Does the area around the cursor reach into this screen?
+    func touches(_ p: CGPoint, radius: CGFloat) -> Bool {
+        frame.insetBy(dx: -radius, dy: -radius).contains(p)
+    }
+
+    func drawOverlay(cursor p: CGPoint, phase: Double, hover: Double, light: CGPoint, lightI: Double, settings s: MoireSettings) {
+        guard let band else { return }
+        let cx = (p.x - frame.minX) * scale
+        let cy = (frame.maxY - p.y) * scale
+        let offX = Int(cx.rounded(.down)) - side / 2
+        let offY = Int(cy.rounded(.down)) - side / 2
+        guard let drawable = overlay.nextDrawable(), let cb = gpu.queue.makeCommandBuffer() else { return }
+        var u = uniforms(s)
+        u.phase = Float(phase)
+        u.hover = Float(hover)
+        u.cursorX = Float(cx)
+        u.cursorY = Float(cy)
+        u.offX = Float(offX)
+        u.offY = Float(offY)
+        u.lightX = Float((light.x - frame.minX) * scale)
+        u.lightY = Float((frame.maxY - light.y) * scale)
+        u.lightI = Float(lightI)
+        gpu.encodeOverlay(cb, target: drawable.texture, band: band, uniforms: u, palette: MoireGPU.palette(s))
+        cb.commit()
+        cb.waitUntilScheduled()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        overlay.frame = CGRect(x: CGFloat(offX) / scale, y: CGFloat(pixelH - offY - side) / scale,
+                               width: CGFloat(side) / scale, height: CGFloat(side) / scale)
+        overlay.isHidden = false
+        drawable.present()
+        CATransaction.commit()
+        overlayShown = true
+    }
+
+    func hideOverlay() {
+        guard overlayShown else { return }
+        overlayShown = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        overlay.isHidden = true
+        CATransaction.commit()
+    }
+
+    func close() {
+        window.orderOut(nil)
+        window.close()
+    }
+}
+
+// MARK: - The app
+
+@main
+final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static var instance: MoireApp?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = MoireApp()
+        instance = delegate
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+
+    private var settings = MoireSettings()
+    private var screens: [DeskScreen] = []
+    private var link: CADisplayLink?
+    private var linkDisplay: CGDirectDisplayID = 0     // the screen whose refresh times the frames
+    private var statusItem: NSStatusItem?
+    private var pauseItem: NSMenuItem?
+    private var colourItems: [(MoireSettings.Colours, NSMenuItem)] = []
+    private var colours: MoireSettings.Colours = .colour
+    private var loginItem: NSMenuItem?
+    private var monitor: Any?
+    private var poll: Timer?
+    private var rebuildPending = false
+    private var userPaused = false
+    private var suspendReasons = Set<String>()     // sleep, lock, saver, session: draw nothing
+
+    // Cursor state, in global points (y up)
+    private var pos = CGPoint.zero
+    private var hasPos = false
+    private var active = 0.0        // 1 right after the cursor moves, settles back to 0
+    private var hover = 0.0         // circle fade in and out
+    private var phase = 0.0         // colour shift inside the circle, in palette cycles
+    private var light = 0.0         // opal light strength: rises over lightRise, fades with active
+    private var turn = 0.0          // spin: the whole screen's turn, in palette cycles
+    private var lastTick: CFTimeInterval = 0
+    private var lastMouse = CGPoint(x: -99999, y: -99999)
+    private var layerOf: [Int: Int] = [:]   // window number -> window layer
+    private var layerCacheAt: CFTimeInterval = 0
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        if let saved = UserDefaults.standard.string(forKey: "colours"), let c = MoireSettings.Colours(rawValue: saved) {
+            colours = c
+        }
+        settings.apply(colours)
+        buildMenu()
+        rebuild()
+
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let wc = NSWorkspace.shared.notificationCenter
+        wc.addObserver(self, selector: #selector(screensChanged), name: NSWorkspace.didWakeNotification, object: nil)
+        wc.addObserver(self, selector: #selector(screensChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
+
+        // Draw nothing while the screens sleep or are locked, the screensaver runs, or another
+        // user's session is active
+        func on(_ c: NotificationCenter, _ name: String, _ reason: String, _ suspend: Bool) {
+            c.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in self?.suspend(reason, suspend) }
+        }
+        on(wc, NSWorkspace.screensDidSleepNotification.rawValue, "sleep", true)
+        on(wc, NSWorkspace.screensDidWakeNotification.rawValue, "sleep", false)
+        on(wc, NSWorkspace.sessionDidResignActiveNotification.rawValue, "session", true)
+        on(wc, NSWorkspace.sessionDidBecomeActiveNotification.rawValue, "session", false)
+        let dc = DistributedNotificationCenter.default()
+        on(dc, "com.apple.screenIsLocked", "lock", true)
+        on(dc, "com.apple.screenIsUnlocked", "lock", false)
+        on(dc, "com.apple.screensaver.didstart", "saver", true)
+        on(dc, "com.apple.screensaver.willstop", "saver", false)
+        on(dc, "com.apple.screensaver.didstop", "saver", false)
+
+        // Wake the frame loop on mouse moves anywhere (no permission needed for mouse events);
+        // a slow poll backs it up in case the monitor is not delivered.
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] _ in
+            self?.wake()
+        }
+        poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.wake() }
+        poll?.tolerance = 0.2
+    }
+
+    // MARK: screens
+
+    @objc private func screensChanged() {
+        guard !rebuildPending else { return }
+        rebuildPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            self?.rebuildPending = false
+            self?.rebuild()
+        }
+    }
+
+    private func rebuild() {
+        screens.forEach { $0.close() }
+        screens = []
+        for s in NSScreen.screens {
+            do {
+                let d = try DeskScreen(screen: s, settings: settings) { id in
+                    // The GPU that drives this display, so no other GPU is woken up
+                    guard let dev = CGDirectDisplayCopyCurrentMetalDevice(id)
+                            ?? MTLCopyAllDevices().first(where: { $0.isLowPower }) ?? MTLCopyAllDevices().first
+                    else { throw MoireError("no Metal device") }
+                    return try MoireGPU.get(dev)
+                }
+                d.drawBackground(settings)
+                screens.append(d)
+            } catch {
+                NSLog("MoireDesk: screen setup failed: \(error)")
+            }
+        }
+        layerOf = [:]
+        link?.invalidate()          // the screens may have changed
+        link = nil
+        linkDisplay = 0
+        timeFrames(for: NSEvent.mouseLocation)
+        wake()
+    }
+
+    /// Times the frame loop by the refresh of the screen the cursor is on.
+    private func timeFrames(for p: CGPoint) {
+        guard let d = screens.first(where: { $0.frame.contains(p) }) ?? screens.first else { return }
+        if link != nil && d.displayID == linkDisplay { return }
+        let wasPaused = link?.isPaused ?? true
+        link?.invalidate()
+        let l = d.screen.displayLink(target: self, selector: #selector(tick(_:)))
+        l.add(to: .main, forMode: .common)
+        l.isPaused = wasPaused
+        link = l
+        linkDisplay = d.displayID
+    }
+
+    // MARK: frame loop
+
+    private func suspend(_ reason: String, _ on: Bool) {
+        if on {
+            suspendReasons.insert(reason)
+            link?.isPaused = true
+        } else if suspendReasons.remove(reason) != nil {
+            wake()
+        }
+    }
+
+    private func wake() {
+        guard !userPaused else { return }
+        let m = NSEvent.mouseLocation
+        timeFrames(for: m)
+        guard let link else { return }
+        if settings.style == .spin {
+            // Spin never settles: keep the loop running unless something above says not to
+            if m != lastMouse { lastMouse = m; suspendReasons.remove("saver") }   // any mouse move ends the screensaver
+            guard suspendReasons.isEmpty, link.isPaused else { return }
+            lastTick = CACurrentMediaTime() - 1.0 / 60
+            link.isPaused = false
+            return
+        }
+        guard suspendReasons.isEmpty else { return }
+        let moved = m != lastMouse
+        lastMouse = m
+        guard link.isPaused, moved || hover > 0.002 else { return }
+        if !overDesktop(m) && hover < 0.002 { return }       // over an app window: nothing to show
+        let now = CACurrentMediaTime()
+        if lastTick > 0 { active *= exp(-(now - lastTick) / settings.settle); light = min(light, active) }   // time spent paused
+        lastTick = now - 1.0 / 60
+        link.isPaused = false
+    }
+
+    @objc private func tick(_ l: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let dt = min(0.1, max(0.001, now - lastTick))
+        lastTick = now
+        let s = settings
+        let m = NSEvent.mouseLocation
+        lastMouse = m
+        if !hasPos { pos = m; hasPos = true }
+
+        let f = s.follow > 0 ? 1 - pow(s.follow, dt * 60) : 1
+        let prev = pos
+        pos.x += (m.x - pos.x) * f
+        pos.y += (m.y - pos.y) * f
+        let speed = hypot(pos.x - prev.x, pos.y - prev.y) / dt        // points per second
+        if speed > 5 { active += (1 - active) * (1 - exp(-dt / 0.15)) } else { active *= exp(-dt / s.settle) }
+
+        let desk = overDesktop(m)
+        let target = desk ? 1.0 : 0.0
+        hover += (target - hover) * (1 - exp(-dt / 0.12))
+        if abs(hover - target) < 0.002 { hover = target }
+        if s.style == .spin {
+            // Extra turn at the cursor (cycles/s): full while it moves over the desktop, fading with
+            // `settle` to spinRest once it rests, none over app windows
+            let boost = s.spinBoost * hover * (s.spinRest + (1 - s.spinRest) * active)
+            turn = (turn + s.spin * dt).truncatingRemainder(dividingBy: 1)
+            var shown = 0
+            for d in screens where d.isShown {
+                d.drawSpin(turn: turn, cursor: pos, amount: boost * dt, settings: s)
+                shown += 1
+            }
+            let following = hypot(m.x - pos.x, m.y - pos.y) > 0.05 || speed > 5
+            let fps: Float = shown == 0 ? 10 : !desk ? s.spinFPSWindows : following ? s.spinFPSMoving : s.spinFPSDesk
+            if l.preferredFrameRateRange.preferred != fps {
+                l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: fps)
+            }
+            timeFrames(for: m)
+            return
+        }
+
+        let v = s.restFlow + (s.flow - s.restFlow) * active          // cycles per second
+        if desk { phase = (phase + v * dt).truncatingRemainder(dividingBy: 1) }
+        if active > light { light += (active - light) * (1 - exp(-dt / max(0.02, s.lightRise))) } else { light = active }
+        let opal = s.style == .opal
+        let wob = 2 * Double.pi * phase
+        let lightAt = CGPoint(x: pos.x + CGFloat(s.shimmer) * CGFloat(cos(wob)), y: pos.y + CGFloat(s.shimmer) * CGFloat(sin(wob)))
+
+        let r = CGFloat(s.extent)
+        for d in screens {
+            if hover > 0, !(opal && light * hover < 0.004), d.touches(pos, radius: r) {
+                d.drawOverlay(cursor: pos, phase: phase, hover: hover, light: lightAt, lightI: light * hover, settings: s)
+            } else {
+                d.hideOverlay()
+            }
+        }
+
+        // Pause when nothing will change, otherwise pick a frame rate for what is changing
+        let following = hypot(m.x - pos.x, m.y - pos.y) > 0.05 || speed > 5
+        // (opal: until the light has faded, at 2% of full strength; it is hidden below 0.4%)
+        let still = opal ? light < 0.02 : v < s.stopBelow
+        if !following && hover == target && (still || !desk) {
+            if still { active = 0; light = 0; screens.forEach { $0.hideOverlay() } }
+            l.isPaused = true
+            return
+        }
+        let fps: Float = following ? 60 : (v > 0.4 ? 30 : 20)
+        if l.preferredFrameRateRange.preferred != fps {
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: fps)
+        }
+        timeFrames(for: m)          // moved to another screen: follow its refresh from the next frame
+    }
+
+    /// Is the cursor over bare desktop (no app window, Dock or menu bar under it)?
+    private func overDesktop(_ p: CGPoint) -> Bool {
+        let n = NSWindow.windowNumber(at: p, belowWindowWithWindowNumber: 0)
+        if n <= 0 || screens.contains(where: { $0.window.windowNumber == n }) { return true }
+        let now = CACurrentMediaTime()
+        if now - layerCacheAt > 30 { layerOf = [:]; layerCacheAt = now }
+        if let l = layerOf[n] { return l < 0 }
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(n)) as? [[String: Any]]
+        let layer = info?.first?[kCGWindowLayer as String] as? Int ?? 0
+        layerOf[n] = layer
+        return layer < 0            // desktop, desktop icons; app windows are at 0 and above
+    }
+
+    // MARK: menu
+
+    private func buildMenu() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "circle.hexagongrid", accessibilityDescription: "MoireDesk")
+        let menu = NSMenu()
+        menu.delegate = self
+        let p = NSMenuItem(title: "Pause", action: #selector(togglePause), keyEquivalent: "")
+        p.target = self
+        let l = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        l.target = self
+        let q = NSMenuItem(title: "Quit MoireDesk", action: #selector(quit), keyEquivalent: "q")
+        q.target = self
+        for (c, title) in [(MoireSettings.Colours.colour, "Colour"), (.blackAndWhite, "Black & White")] {
+            let it = NSMenuItem(title: title, action: #selector(pickColours(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = c.rawValue
+            menu.addItem(it)
+            colourItems.append((c, it))
+        }
+        menu.addItem(.separator())
+        menu.addItem(p)
+        menu.addItem(l)
+        menu.addItem(.separator())
+        menu.addItem(q)
+        item.menu = menu
+        statusItem = item
+        pauseItem = p
+        loginItem = l
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        pauseItem?.state = userPaused ? .on : .off
+        for (c, it) in colourItems { it.state = c == colours ? .on : .off }
+        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func pickColours(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let c = MoireSettings.Colours(rawValue: raw), c != colours else { return }
+        colours = c
+        UserDefaults.standard.set(c.rawValue, forKey: "colours")
+        settings.apply(c)
+        screens.forEach { $0.drawBackground(settings) }     // the area around the cursor follows on its next frame
+    }
+
+    @objc private func togglePause() {
+        userPaused.toggle()
+        if userPaused {
+            link?.isPaused = true
+            hover = 0
+            screens.forEach { $0.hideOverlay() }
+        } else {
+            wake()
+        }
+    }
+
+    @objc private func toggleLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+            else { try SMAppService.mainApp.register() }
+        } catch {
+            let a = NSAlert()
+            a.messageText = "Couldn't change Start at Login"
+            a.informativeText = "\(error.localizedDescription)\n\nYou can add MoireDesk by hand in System Settings → General → Login Items."
+            NSApp.activate(ignoringOtherApps: true)
+            a.runModal()
+        }
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+}

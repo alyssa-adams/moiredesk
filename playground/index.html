@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MoireDesk playground</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+    font: 12px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: #e8e8ea; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #panel { position: fixed; top: 12px; right: 12px; width: 300px; max-height: calc(100vh - 24px);
+    overflow: auto; background: rgba(18, 18, 22, .88); backdrop-filter: blur(10px);
+    border: 1px solid #34343c; border-radius: 10px; padding: 10px 12px 12px; box-sizing: border-box; }
+  #panel.hidden { display: none; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tabs button { flex: 1; }
+  .pals { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .pals button { flex: 1 0 28%; }
+  input[type=color] { width: 44px; height: 28px; border: 1px solid #44444d; border-radius: 6px; background: none; padding: 2px; }
+  .swatch { display: inline-flex; align-items: center; gap: 2px; }
+  .swatch button { padding: 3px 6px; }
+  button:disabled { opacity: .35; cursor: default; }
+  button { background: #2a2a31; color: #e8e8ea; border: 1px solid #44444d; border-radius: 6px;
+    padding: 5px 8px; font: inherit; cursor: pointer; }
+  button:hover { background: #34343c; }
+  button.on { background: #e8e8ea; color: #111; border-color: #e8e8ea; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px; }
+  .s { margin: 7px 0; }
+  .s label { display: flex; justify-content: space-between; gap: 8px; }
+  .s label span:last-child { font-variant-numeric: tabular-nums; color: #a9a9b3; }
+  .s input { width: 100%; margin: 3px 0 0; accent-color: #e8e8ea; }
+  .group { color: #8b8b95; margin: 12px 0 2px; text-transform: uppercase; font-size: 10px; letter-spacing: .06em; }
+  textarea { width: 100%; height: 70px; box-sizing: border-box; background: #0c0c0f; color: #a9a9b3;
+    border: 1px solid #34343c; border-radius: 6px; font: 10px ui-monospace, Menlo, monospace; resize: vertical; }
+  .hint { color: #8b8b95; margin-top: 6px; }
+  #err { color: #ff8080; white-space: pre-wrap; font: 10px ui-monospace, Menlo, monospace; }
+  h1 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>MoireDesk playground <span id="fps" style="float:right;color:#8b8b95;font-weight:400"></span></h1>
+  <div class="moire-only"><div class="group">Colour scheme</div><div class="pals" id="palettes"></div><div class="row" id="custom"></div></div>
+  <div id="sliders"></div>
+  <div class="row">
+    <button id="defaults">Reset sliders</button>
+    <button id="copy">Copy settings</button>
+  </div>
+  <textarea id="out" readonly></textarea>
+  <div class="hint moire-only">Colours turn slowly everywhere and faster around the cursor. H hides this panel. "Copy settings" gives the values for Sources/MoireSettings.swift (see the README).</div>
+  <div id="err"></div>
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const canvas = $('#c');
+const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true, alpha: false });
+const fail = msg => { $('#err').textContent += msg + '\n'; console.error(msg); };
+if (!gl) fail('WebGL2 is not available in this browser.');
+
+// ---------- settings ----------
+// [key, label, min, max, step, default]. Lengths are in points.
+const PARAMS = {
+  moire: [
+    // The defaults are MoireDesk's (Sources/MoireSettings.swift)
+    'Colour',
+    ['palShift',    'Shift colours',                       0, 1, 0.01, 0],
+    ['palSmooth',   'Blend between colours (0 = hard bands)', 0, 1, 0.01, 0.88],
+    ['blend',       'Blend through: 0 = straight (sRGB, like CSS), 1 = even lightness (OKLab), 2 = round the colour wheel (OKLCh)', 0, 2, 1, 0],
+    ['gap',         'Dark between colours',                0, 1, 0.01, 0],
+    ['sat',         'Saturation',                          0, 2, 0.01, 0.84],
+    ['contrast',    'Contrast',                            0, 5, 0.01, 3],
+    ['bright',      'Brightness',                          -0.5, 0.5, 0.01, 0.32],
+    ['gamma',       'Mid-tones (above 1 = lighter)',       0.3, 3, 0.01, 0.9],
+    'Background',
+    ['scale',       'Pattern size (pt)',                   50, 1500, 10, 590],
+    ['bands',       'Band density',                        5, 400, 1, 164],
+    ['warp',        'Swirliness of the field',             0, 3, 0.01, 3],
+    ['edgeAA',      'Smooth edges of wide stripes (px)',   0, 2, 0.05, 0.45],
+    'Around the cursor',
+    ['shape',       'Shape: 0 = circle, 1 = follows the pattern', 0, 1, 1, 1],
+    ['radius',      'Circle: radius (pt)',                 20, 800, 1, 217],
+    ['soft',        'Circle: edge softness',               0.01, 1, 0.01, 0.01],
+    ['cWidth',      'Pattern: bands either side of the cursor\'s', 0.5, 60, 0.5, 10],
+    ['reach',       'Pattern: reach along the bands (pt)', 50, 1500, 10, 170],
+    ['cSoft',       'Pattern: edge softness',              0.01, 1, 0.01, 0.01],
+    ['flow',        'Colour shift speed (cycles/s)',       0, 3, 0.01, 0.36],
+    ['settle',      'Settles after you stop (s)',          0.1, 20, 0.1, 8.6],
+    ['restFlow',    'Shift speed once settled',            0, 1, 0.01, 0],
+    ['follow',      'Follow lag',                          0, 0.98, 0.01, 0.09],
+    'Colour spin (works with every style)',
+    ['spin',        'Whole screen spin (cycles/s)',        0, 0.3, 0.005, 0.22],
+    ['sBoost',      'Extra spin near the cursor (cycles/s)', 0, 2, 0.01, 1.35],
+    ['sSize',       'Size of the fast area (pt, soft fall-off)', 50, 1500, 10, 240],
+    ['sCatch',      'Rest of the screen catches up over (s; 60 = never)', 1, 60, 0.5, 60],
+    ['sRest',       'Fast spin kept while the cursor rests (uses settle)', 0, 1, 0.01, 0.01],
+    'Hover style',
+    ['style',       'Style: 0 = shift inside the area, 1 = opal light, 2 = spin only', 0, 2, 1, 2],
+    'Opal light (style 1; uses flow, settle and follow above)',
+    ['oSize',       'Light size (pt)',                     40, 1200, 10, 40],
+    ['oRise',       'Light fades in over (s)',             0.02, 2, 0.01, 0.19],
+    ['oPlay',       'Play of colour (cycles)',             0, 4, 0.01, 1.2],
+    ['oSpread',     'Rainbow rings around the light (cycles)', 0, 3, 0.01, 2.14],
+    ['oBump',       'Surface relief',                      0, 3, 0.01, 0.83],
+    ['oHeight',     'Light height (low = grazing light)',  0.1, 3, 0.01, 0.6],
+    ['oSheen',      'Sheen',                               0, 1, 0.01, 0.29],
+    ['oShine',      'Sheen sharpness',                     1, 64, 1, 6],
+    ['oShimmer',    'Light wobbles while moving (pt)',     0, 200, 1, 44],
+    ['oContour',    'Light follows the cursor\'s band (uses the pattern width)', 0, 1, 0.01, 0.41],
+    'After the cursor leaves a spot (style 0 only)',
+    ['linger',      'Keeps shifting for (s)',              0, 15, 0.1, 5.5],
+    ['settleTo',    'Then settles: 0 = back on the pattern, 1 = where it stops', 0, 1, 1, 1],
+  ],
+};
+const isParam = p => Array.isArray(p);
+const DEFAULTS = Object.fromEntries(Object.entries(PARAMS).map(([m, list]) =>
+  [m, Object.fromEntries(list.filter(isParam).map(p => [p[0], p[5]]))]));
+const PALETTES = {
+  'Rainbow':       ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'],
+  'CMY loop':      ['#00e5e5', '#e500cc', '#e5d800'],
+  'CMY + black':   ['#00e5e5', '#000000', '#e500cc', '#000000', '#e5d800', '#000000'],
+  'Sunset':        ['#2b0f54', '#ab1f65', '#ff4f5a', '#ff9f43', '#ffe66d', '#ff9f43', '#ff4f5a', '#ab1f65'],
+  'Ocean':         ['#03045e', '#0077b6', '#00b4d8', '#90e0ef', '#caf0f8', '#90e0ef', '#00b4d8', '#0077b6'],
+  'Thermal':       ['#000000', '#5b0a91', '#d1215c', '#ff7b00', '#ffd400', '#ffffff', '#ffd400', '#d1215c'],
+  'Pastel':        ['#ffadad', '#ffd6a5', '#fdffb6', '#caffbf', '#9bf6ff', '#a0c4ff', '#bdb2ff', '#ffc6ff'],
+  'Black & white': ['#000000', '#ffffff'],
+  'Acid':          ['#0b0b0b', '#39ff14', '#0b0b0b', '#b026ff'],
+  'Custom':        null,
+};
+DEFAULTS.moire.palette = 'Custom';
+DEFAULTS.moire.custom = ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#1a00ce', '#ff3df8'];
+const STORE = 'moiredesk-playground-v1';
+let S;
+try { S = JSON.parse(localStorage.getItem(STORE)); } catch (e) { S = null; }
+S = { moire: { ...DEFAULTS.moire, ...(S && S.moire) } };
+if (!(S.moire.palette in PALETTES)) S.moire.palette = 'Rainbow';
+S.moire.custom = [...(S.moire.custom || DEFAULTS.moire.custom)];
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} showJSON(); };
+const showJSON = () => { $('#out').value = JSON.stringify(S, null, 1); };
+
+// ---------- GL helpers ----------
+const VS = `#version 300 es
+in vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error(gl.getShaderInfoLog(s) + '\n' + src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n'));
+  return s;
+}
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, 'a');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    u[info.name.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, info.name);
+  }
+  return { p, u };
+}
+function makeTex(w, h) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeFbo(...texs) {
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(texs.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+  return f;
+}
+function run(prog, target, w, h, uniforms, textures) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(prog.p);
+  textures.forEach(([name, t], i) => {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    if (prog.u[name]) gl.uniform1i(prog.u[name], i);
+  });
+  for (const [k, v] of Object.entries(uniforms)) {
+    const loc = prog.u[k];
+    if (!loc) continue;
+    if (typeof v === 'number') gl.uniform1f(loc, v);
+    else if (v.length === 2) gl.uniform2fv(loc, v);
+    else gl.uniform4fv(loc, v);
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ---------- shaders ----------
+const COMMON = `#version 300 es
+precision highp float; precision highp int;
+uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(uint a, uint b) { return float(pcg(a ^ pcg(b))) * (1.0 / 4294967296.0); }
+float luma(vec3 c) { return clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0); }
+// smooth 1-D value noise
+float vnoise(float x, uint seed) {
+  float i = floor(x), f = x - i, s = f * f * (3.0 - 2.0 * f);
+  return mix(rnd(uint(int(i)), seed), rnd(uint(int(i) + 1), seed), s);
+}
+`;
+
+// Moiré wallpaper: colour bands of a swirled noise field everywhere, still. Around the cursor the
+// colours are shifted by a phase that keeps advancing while the cursor is active and settles to a
+// stop once it has stayed in one spot. Spots the cursor's area leaves keep their own shift and
+// speed (uState) and settle over "linger" seconds: back onto the pattern, or frozen where they stop.
+// The band value (noise x bands) is drawn once into uField, as in MoireDesk.
+const MOIRE_FIELD = COMMON + `
+uniform float uUnit, uBands, uWarp;
+out vec4 o;
+vec2 grad(ivec2 z) {
+  float a = float(pcg(uint(z.x) * 73856093u ^ pcg(uint(z.y) * 19349663u))) * (6.2831853 / 4294967296.0);
+  return vec2(cos(a), sin(a));
+}
+float gnoise(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  ivec2 z = ivec2(i);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = dot(grad(z), f), b = dot(grad(z + ivec2(1, 0)), f - vec2(1.0, 0.0));
+  float c = dot(grad(z + ivec2(0, 1)), f - vec2(0.0, 1.0)), d = dot(grad(z + ivec2(1, 1)), f - vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float fbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 4; i++) { s += a * gnoise(p); p = r * p + 3.1; a *= 0.5; }
+  return s;
+}
+float field(vec2 p) {
+  vec2 q = vec2(fbm(p), fbm(p + vec2(5.2, 1.3)));
+  return fbm(p + uWarp * q);
+}
+void main() { o = vec4(field(gl_FragCoord.xy / uUnit) * uBands, 0.0, 0.0, 1.0); }`;
+
+// The area around the cursor (shared by the state and display passes)
+const MOIRE_NEAR = COMMON + `
+uniform highp sampler2D uField, uState;
+uniform vec2 uCursor;
+uniform float uShape, uRadius, uSoft, uCWidth, uReach, uCSoft, uHover, uPhase;
+float nearAt(ivec2 q, float v) {
+  float d = length(vec2(q) + 0.5 - uCursor), n;
+  if (uShape < 0.5) {
+    n = 1.0 - smoothstep(uRadius * (1.0 - uSoft), uRadius, d);
+  } else {
+    // The bands close to the cursor's own band, reaching along them and narrowing at the far end
+    if (d >= uReach) return 0.0;
+    ivec2 sz = textureSize(uField, 0);
+    float vc = texelFetch(uField, clamp(ivec2(uCursor), ivec2(0), sz - 1), 0).r;
+    float e = length(vec2(d / uReach, (v - vc) / uCWidth));
+    n = 1.0 - smoothstep(1.0 - uCSoft, 1.0, e);
+  }
+  return n * uHover;
+}`;
+
+// Each spot's own colour shift (x, in palette cycles) and speed (cycles/s)
+const MOIRE_STATE = MOIRE_NEAR + `
+uniform float uFlow, uDt, uOmega, uSettleTo;
+out vec4 o;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  vec2 st = texelFetch(uState, q, 0).rg;
+  float x = st.x, sp = st.y;
+  if (nearAt(q, texelFetch(uField, q, 0).r) >= 0.5) {
+    x = uPhase; sp = uFlow;                         // under the cursor: the shared shift
+  } else if (x != 0.0 || sp != 0.0) {
+    if (uOmega <= 0.0) {                            // no lingering
+      sp = 0.0; if (uSettleTo < 0.5) x = 0.0;
+    } else if (uSettleTo < 0.5) {
+      // Keep flowing forward and come to rest exactly a whole cycle on: a critically damped
+      // spring towards the next whole cycle past where the motion would naturally stop
+      float T = max(1.0, ceil(x + max(sp, 0.0) / uOmega));
+      sp += (-uOmega * uOmega * (x - T) - 2.0 * uOmega * sp) * uDt;
+      x += sp * uDt;
+      if (x >= T - 1e-4 || (T - x < 2e-3 && abs(sp) < 2e-3)) { x = 0.0; sp = 0.0; }
+    } else {
+      // Slow down and stay wherever it stops
+      sp *= exp(-uDt * uOmega * 0.6);
+      x = fract(x + sp * uDt);
+      if (abs(sp) < 1e-4) sp = 0.0;
+    }
+  }
+  o = vec4(x, sp, 0.0, 1.0);
+}`;
+
+// Colour spin. The whole screen turns through the palette at "spin"; near the cursor it turns
+// faster by the boost, with a Gaussian fall-off, so there is no edge. A spot that turned extra
+// stays ahead; instead of turning back, the rest of the screen catches up (time constant sCatch),
+// so nothing ever turns backwards. Stored per spot: D = how far it is behind the leader (the
+// total extra turn so far). D is a smooth field: D' = boost * (1 - w) - D / sCatch.
+const MOIRE_SPIN = COMMON + `
+uniform highp sampler2D uSpinD;
+uniform vec2 uCursor;
+uniform float uSSize, uSDecay, uSFill;
+out vec4 o;
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  vec2 u = (vec2(q) + 0.5 - uCursor) / uSSize;
+  float w = exp(-3.0 * dot(u, u));                 // 1 at the cursor, 5% at sSize
+  o = vec4(texelFetch(uSpinD, q, 0).r * uSDecay + uSFill * (1.0 - w), 0.0, 0.0, 1.0);
+}`;
+
+const MOIRE_SHOW = MOIRE_NEAR + `
+uniform highp sampler2D uSpinD;
+uniform float uSpin;
+uniform float uSat, uEdgeAA;
+uniform float uStyle, uLightI, uOSize, uOPlay, uOSpread, uOBump, uOHeight, uOSheen, uOShine, uOContour, uGradK;
+uniform vec2 uLight;
+uniform vec4 uPal[8], uPalLab[8];          // the colours as sRGB, and as OKLab (L, a, b)
+uniform float uPalN, uPalSmooth, uPalShift, uBlend, uGap;
+uniform float uContrast, uBright, uGamma;
+out vec4 o;
+// OKLab (Björn Ottosson) to sRGB, for blending at even lightness or round the colour wheel
+vec3 oklabToSrgb(vec3 c) {
+  float l = c.x + 0.3963377774 * c.y + 0.2158037573 * c.z;
+  float m = c.x - 0.1055613458 * c.y - 0.0638541728 * c.z;
+  float s = c.x - 0.0894841775 * c.y - 1.2914855480 * c.z;
+  l = l * l * l; m = m * m * m; s = s * s * s;
+  vec3 lin = clamp(vec3( 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s), 0.0, 1.0);
+  return mix(lin * 12.92, 1.055 * pow(lin, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lin));
+}
+// Blend colour i into colour j: 0 = straight in sRGB (like a CSS gradient, as on the site),
+// 1 = in OKLab (even lightness), 2 = in OKLCh (keeps the colour, goes the short way round the wheel)
+vec3 blendPal(int i, int j, float f) {
+  if (uBlend < 0.5) return mix(uPal[i].rgb, uPal[j].rgb, f);
+  vec3 A = uPalLab[i].xyz, B = uPalLab[j].xyz;
+  if (uBlend < 1.5) return oklabToSrgb(mix(A, B, f));
+  float ca = length(A.yz), cb = length(B.yz);
+  if (ca < 1e-4 && cb < 1e-4) return oklabToSrgb(mix(A, B, f));   // two greys: no hue to turn
+  float ha = atan(A.z, A.y), hb = atan(B.z, B.y);
+  if (ca < 1e-4) ha = hb;                    // grey/black/white has no hue: take the other's
+  if (cb < 1e-4) hb = ha;
+  float dh = hb - ha;
+  dh -= 6.2831853 * floor((dh + 3.14159265) / 6.2831853);
+  float h = ha + dh * f, c = mix(ca, cb, f);
+  return oklabToSrgb(vec3(mix(A.x, B.x, f), c * cos(h), c * sin(h)));
+}
+// Colour scheme: the band phase walks around a loop of up to 8 colours. w = width of a hard colour
+// edge in palette steps (one pixel's worth; 0 = a hard pixel step).
+vec3 pal(float h, float w) {
+  float t = fract(h + uPalShift) * uPalN;
+  float i = floor(t), f = t - i, f0 = f;
+  float hard = w > 1e-4 ? clamp((f - 0.5) / w + 0.5, 0.0, 1.0) : step(0.5, f);
+  f = mix(hard, f, uPalSmooth);
+  vec3 c = blendPal(int(i), int(mod(i + 1.0, uPalN)), f);
+  float d = sin(3.14159265 * f0);
+  return c * (1.0 - uGap * d * d);           // darkest halfway between two colours
+}
+// Mid-tones, contrast round mid-grey, brightness, then saturation
+vec3 grade(vec3 c) {
+  c = pow(c, vec3(1.0 / uGamma));
+  c = (c - 0.5) * uContrast + 0.5 + uBright;
+  c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, uSat);
+  return clamp(c, 0.0, 1.0);
+}
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy), sz = textureSize(uField, 0);
+  float v = texelFetch(uField, q, 0).r;
+  // Wide stripes get a one-pixel smooth edge; fine ones (the moiré) keep hard pixels
+  float w = 0.0;
+  if (uEdgeAA > 0.0) {
+    float vx = texelFetch(uField, ivec2(q.x < sz.x - 1 ? q.x + 1 : q.x - 1, q.y), 0).r;
+    float vy = texelFetch(uField, ivec2(q.x, q.y < sz.y - 1 ? q.y + 1 : q.y - 1), 0).r;
+    float g = length(vec2(vx - v, vy - v)) * uPalN;
+    w = g * uEdgeAA * (1.0 - smoothstep(0.25, 0.5, g));
+  }
+  float sp = uSpin - texelFetch(uSpinD, q, 0).r;     // colour spin (0 when spin and boost are 0)
+  vec3 col;
+  if (uStyle < 0.5) {
+    float x = texelFetch(uState, q, 0).r;
+    col = mix(pal(fract(v) + x + sp, w), pal(fract(v) + uPhase + sp, w), nearAt(q, v));
+  } else {
+    // Opal: the pattern is read as a relief (its field is the height) lit by a light at the
+    // cursor. Each spot's colours shift with the angle between its slope and the light, so
+    // moving the cursor glides the colours; nothing switches on or off at an edge.
+    vec2 u = (uLight - (vec2(q) + 0.5)) / uOSize;
+    float r = length(u), off = 0.0, sheen = 0.0;
+    if (uStyle < 1.5 && r < 1.0 && uLightI > 0.0) {   // style 2 = spin only, no light
+      float b = 1.0 - r * r, k = b * b * uLightI;             // smooth fall-off, 0 at the rim
+      if (uOContour > 0.0) {
+        float vc = texelFetch(uField, clamp(ivec2(uCursor), ivec2(0), sz - 1), 0).r;
+        float t = (v - vc) / uCWidth;
+        k *= mix(1.0, exp(-t * t), uOContour);
+      }
+      float vl = texelFetch(uField, ivec2(max(q.x - 1, 0), q.y), 0).r;
+      float vr = texelFetch(uField, ivec2(min(q.x + 1, sz.x - 1), q.y), 0).r;
+      float vd = texelFetch(uField, ivec2(q.x, max(q.y - 1, 0)), 0).r;
+      float vu = texelFetch(uField, ivec2(q.x, min(q.y + 1, sz.y - 1)), 0).r;
+      vec2 g = vec2(vr - vl, vu - vd) * (0.5 * uGradK);       // slope of the field, per pattern unit
+      vec3 n = normalize(vec3(-g * uOBump, 1.0));
+      vec3 h = normalize(normalize(vec3(u, uOHeight)) + vec3(0.0, 0.0, 1.0));
+      float c = max(dot(n, h), 0.0);
+      off = k * (uOPlay * (1.0 - c) + uOSpread * r);
+      sheen = k * uOSheen * pow(c, uOShine);
+    }
+    col = mix(pal(fract(v) + sp + off, w), vec3(1.0), sheen);
+  }
+  o = vec4(grade(col), 1.0);
+}`;
+
+let P;
+try {
+  if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This browser cannot draw into float textures (EXT_color_buffer_float); the moiré needs it.');
+  P = { moireField: program(MOIRE_FIELD),
+        moireState: program(MOIRE_STATE), moireSpin: program(MOIRE_SPIN), moireShow: program(MOIRE_SHOW) };
+} catch (e) { fail(e.message); }
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+// ---------- canvas size ----------
+const dpr = () => window.devicePixelRatio || 1;
+function resize() {
+  const w = Math.round(innerWidth * dpr()), h = Math.round(innerHeight * dpr());
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+// ---------- moiré ----------
+// Cursor state in device pixels, GL coordinates (y up). "active" jumps to 1 when the cursor moves
+// and settles back to 0 while it stays in one spot; the colour shift speed follows it.
+const hv = { tx: 0, ty: 0, x: 0, y: 0, px: null, py: null, inside: false, hover: 0, active: 0, phase: 0, light: 0 };
+// Float textures at canvas size: the band value (drawn when the pattern changes) and each spot's
+// own shift and speed (ping-pong)
+const mo = { w: 0, h: 0, key: '', field: null, fieldFb: null, st: [], fb: [], cur: 0,
+             sp: [], spFb: [], spCur: 0, spin: 0, dMax: 0 };   // colour spin: D ping-pong, leader phase, bound on D
+function floatTex(w, h, ifmt, fmt) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, gl.FLOAT, null);     // starts all zero
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function moEnsure() {
+  const w = canvas.width, h = canvas.height, s = S.moire;
+  if (mo.w !== w || mo.h !== h) {
+    [mo.field, ...mo.st, ...mo.sp].forEach(t => t && gl.deleteTexture(t));
+    [mo.fieldFb, ...mo.fb, ...mo.spFb].forEach(f => f && gl.deleteFramebuffer(f));
+    mo.field = floatTex(w, h, gl.R32F, gl.RED);
+    mo.fieldFb = makeFbo(mo.field);
+    mo.st = [floatTex(w, h, gl.RG32F, gl.RG), floatTex(w, h, gl.RG32F, gl.RG)];
+    mo.fb = mo.st.map(t => makeFbo(t));
+    mo.sp = [floatTex(w, h, gl.R32F, gl.RED), floatTex(w, h, gl.R32F, gl.RED)];
+    mo.spFb = mo.sp.map(t => makeFbo(t));
+    Object.assign(mo, { w, h, key: '', cur: 0, spCur: 0, dMax: 0 });
+  }
+  const key = [s.scale, s.bands, s.warp, w, h].join();
+  if (key !== mo.key) {
+    // Pattern size per pixel as on a 2x screen, like MoireDesk (textureScale = 2)
+    run(P.moireField, mo.fieldFb, w, h, { uUnit: s.scale * 2, uBands: s.bands, uWarp: s.warp }, []);
+    mo.key = key;
+  }
+}
+function moFrame(dt) {
+  const s = S.moire, k = dpr();
+  if (hv.px === null) { hv.x = hv.tx; hv.y = hv.ty; }
+  const follow = s.follow > 0 ? 1 - Math.pow(s.follow, dt * 60) : 1;
+  hv.x += (hv.tx - hv.x) * follow;
+  hv.y += (hv.ty - hv.y) * follow;
+  const speed = hv.px === null ? 0 : Math.hypot(hv.x - hv.px, hv.y - hv.py) / k / Math.max(dt, 1e-3);   // pt/s
+  hv.px = hv.x; hv.py = hv.y;
+  if (speed > 5) hv.active += (1 - hv.active) * (1 - Math.exp(-dt / 0.15));
+  else hv.active *= Math.exp(-dt / s.settle);
+  hv.hover += ((hv.inside ? 1 : 0) - hv.hover) * (1 - Math.exp(-dt / 0.12));
+  const flow = s.restFlow + (s.flow - s.restFlow) * hv.active;
+  if (hv.inside) hv.phase = (hv.phase + flow * dt) % 1;
+  // Opal light: brightens over oRise while the cursor moves, fades with "settle" after it stops
+  if (hv.active > hv.light) hv.light += (hv.active - hv.light) * (1 - Math.exp(-dt / Math.max(s.oRise, 0.02)));
+  else hv.light = hv.active;
+  const wob = 2 * Math.PI * hv.phase;
+  moEnsure();
+  const W = canvas.width, H = canvas.height;
+  const area = {
+    uCursor: [hv.x, hv.y], uPhase: hv.phase, uHover: hv.hover,
+    uShape: s.shape, uRadius: s.radius * k, uSoft: s.soft, uCWidth: s.cWidth, uReach: s.reach * k, uCSoft: s.cSoft,
+  };
+  if (s.style < 0.5) {
+    run(P.moireState, mo.fb[1 - mo.cur], W, H, {
+      ...area, uFlow: hv.inside ? flow : 0, uDt: dt, uOmega: s.linger > 0.05 ? 5 / s.linger : 0, uSettleTo: s.settleTo,
+    }, [['uField', mo.field], ['uState', mo.st[mo.cur]]]);
+    mo.cur = 1 - mo.cur;
+  }
+  // Colour spin: the leader turns at spin + boost; each spot's lag D behind it is updated
+  // exactly for this step. dMax bounds D everywhere, so the pass is skipped once all is caught up.
+  const boost = s.sBoost * hv.hover * (s.sRest + (1 - s.sRest) * hv.active);
+  mo.spin = (mo.spin + (s.spin + boost) * dt) % 1;
+  const never = s.sCatch >= 60, decay = never ? 1 : Math.exp(-dt / s.sCatch);
+  const fill = never ? boost * dt : boost * s.sCatch * (1 - decay);
+  mo.dMax = mo.dMax * decay + fill;
+  if (mo.dMax > 1e-6) {
+    run(P.moireSpin, mo.spFb[1 - mo.spCur], W, H, {
+      uCursor: [hv.x, hv.y], uSSize: s.sSize * k, uSDecay: decay, uSFill: fill,
+    }, [['uSpinD', mo.sp[mo.spCur]]]);
+    mo.spCur = 1 - mo.spCur;
+  }
+  run(P.moireShow, null, W, H, {
+    ...area, uSat: s.sat, uEdgeAA: s.edgeAA, uSpin: mo.spin,
+    uStyle: s.style, uLightI: hv.light * hv.hover, uOSize: s.oSize * k,
+    uLight: [hv.x + s.oShimmer * k * Math.cos(wob), hv.y + s.oShimmer * k * Math.sin(wob)],
+    uOPlay: s.oPlay, uOSpread: s.oSpread, uOBump: s.oBump, uOHeight: s.oHeight, uOSheen: s.oSheen,
+    uOShine: s.oShine, uOContour: s.oContour, uGradK: s.scale * 2 / s.bands,
+    uPal: palArray(false), uPalLab: palArray(true), uPalN: currentPalette().length,
+    uPalSmooth: s.palSmooth, uPalShift: s.palShift, uBlend: s.blend, uGap: s.gap,
+    uContrast: s.contrast, uBright: s.bright, uGamma: s.gamma,
+  }, [['uField', mo.field], ['uState', mo.st[mo.cur]], ['uSpinD', mo.sp[mo.spCur]]]);
+}
+const toGL = e => [e.clientX * dpr(), canvas.height - e.clientY * dpr()];
+addEventListener('pointermove', e => { [hv.tx, hv.ty] = toGL(e); hv.inside = true; });
+document.addEventListener('mouseout', e => { if (!e.relatedTarget) hv.inside = false; });
+
+// ---------- UI ----------
+const tab = 'moire';
+// Colour is always open; the other groups open with "Show all sliders"
+let showFrozen = false;
+function buildSliders() {
+  const box = $('#sliders');
+  box.innerHTML = '';
+  let open = true;
+  for (const p of PARAMS[tab]) {
+    if (!isParam(p)) open = showFrozen || p === 'Colour';
+    if (!open) continue;
+    if (!isParam(p)) {
+      const g = document.createElement('div');
+      g.className = 'group'; g.textContent = p;
+      box.appendChild(g);
+      continue;
+    }
+    const [key, label, min, max, step] = p;
+    const d = document.createElement('div');
+    d.className = 's';
+    d.innerHTML = `<label><span>${label}</span><span></span></label><input type="range" min="${min}" max="${max}" step="${step}">`;
+    const input = d.querySelector('input'), val = d.querySelector('label span:last-child');
+    input.value = S[tab][key];
+    val.textContent = S[tab][key];
+    input.addEventListener('input', () => {
+      S[tab][key] = +input.value;
+      val.textContent = input.value;
+      save();
+    });
+    box.appendChild(d);
+  }
+  if (tab === 'moire') {
+    const b = document.createElement('button');
+    b.textContent = showFrozen ? 'Show only the colour sliders' : 'Show all sliders (pattern, cursor, spin)';
+    b.onclick = () => { showFrozen = !showFrozen; buildSliders(); };
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.appendChild(b);
+    box.appendChild(row);
+  }
+}
+const currentPalette = () => (PALETTES[S.moire.palette] || S.moire.custom).slice(0, 8);
+const hexRGB = hex => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
+const rgbHex = c => '#' + c.map(x => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, '0')).join('');
+// sRGB to OKLab (Björn Ottosson), for the shader's even-lightness and colour-wheel blends
+function oklab([r, g, b]) {
+  const lin = x => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  [r, g, b] = [lin(r), lin(g), lin(b)];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720059 * s,
+          1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+// The current colours as vec4s: sRGB, or OKLab when lab is true
+function palArray(lab) {
+  const a = new Float32Array(32);
+  currentPalette().forEach((hex, i) => a.set([...(lab ? oklab(hexRGB(hex)) : hexRGB(hex)), 1], i * 4));
+  return a;
+}
+function buildPalettes() {
+  const box = $('#palettes');
+  box.innerHTML = '';
+  for (const name of Object.keys(PALETTES)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.classList.toggle('on', S.moire.palette === name);
+    const cols = PALETTES[name] || S.moire.custom;
+    b.style.borderBottom = '3px solid transparent';
+    b.style.borderImage = `linear-gradient(90deg, ${cols.join(', ')}) 1`;
+    b.onclick = () => { S.moire.palette = name; save(); buildPalettes(); };
+    box.appendChild(b);
+  }
+  const custom = $('#custom');
+  custom.innerHTML = '';
+  const button = (text, title, onclick, disabled = false) => {
+    const b = document.createElement('button');
+    Object.assign(b, { textContent: text, title, onclick, disabled });
+    return b;
+  };
+  if (S.moire.palette !== 'Custom') {
+    // Start a custom scheme from the one shown (Reset sliders brings back the saved custom colours)
+    custom.appendChild(button('Copy these colours into Custom', 'Replaces the Custom colours with this scheme, to edit them',
+      () => { S.moire.custom = currentPalette(); S.moire.palette = 'Custom'; save(); buildPalettes(); }));
+    return;
+  }
+  // Custom: 2 to 8 colours, each with a picker and a remove button, then "add"
+  const list = S.moire.custom;
+  list.forEach((hex, i) => {
+    const cell = document.createElement('span');
+    cell.className = 'swatch';
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.value = hex;
+    input.addEventListener('input', () => { list[i] = input.value; save(); });
+    input.addEventListener('change', buildPalettes);
+    cell.append(input, button('×', 'Remove this colour', () => { list.splice(i, 1); save(); buildPalettes(); }, list.length <= 2));
+    custom.appendChild(cell);
+  });
+  // A new colour goes at the end of the loop, halfway between the last colour and the first
+  custom.appendChild(button('+ colour', 'Add a colour (up to 8)', () => {
+    const a = hexRGB(list[list.length - 1]), b = hexRGB(list[0]);
+    list.push(rgbHex(a.map((x, k) => (x + b[k]) / 2)));
+    save(); buildPalettes();
+  }, list.length >= 8));
+}
+$('#defaults').onclick = () => {
+  S.moire = { ...DEFAULTS.moire };
+  S.moire.custom = [...DEFAULTS.moire.custom];
+  save(); buildSliders(); buildPalettes();
+};
+$('#copy').onclick = async () => {
+  showJSON();
+  try { await navigator.clipboard.writeText($('#out').value); }
+  catch (e) { $('#out').select(); document.execCommand('copy'); }
+  $('#copy').textContent = 'Copied ✓';
+  setTimeout(() => { $('#copy').textContent = 'Copy settings'; }, 1500);
+};
+addEventListener('keydown', e => {
+  if (e.key === 'h' || e.key === 'H') $('#panel').classList.toggle('hidden');
+});
+
+// ---------- main loop ----------
+let last = performance.now(), paused = false, frames = 0, fpsT = last;
+function tick(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (!paused && P) {
+    resize();
+    moFrame(dt);
+    frames++;
+    if (now - fpsT > 1000) { $('#fps').textContent = frames + ' fps'; frames = 0; fpsT = now; }
+  }
+  requestAnimationFrame(tick);
+}
+
+// Hooks for automated checks: pg.pause(true); pg.pointer(x, y); pg.moire(seconds)
+window.pg = {
+  S, pause(b) { paused = b; last = performance.now(); },
+  moire(sec, dt = 1 / 30) { resize(); for (let i = 0, n = Math.max(1, Math.round(sec / dt)); i < n; i++) moFrame(dt); },
+  pointer(x, y) { hv.tx = x * dpr(); hv.ty = canvas.height - y * dpr(); hv.inside = true; },
+};
+
+resize();
+showJSON();
+buildSliders();
+buildPalettes();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
