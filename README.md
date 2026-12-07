@@ -6,6 +6,12 @@ fades out with distance, so there is no visible edge, and each spot keeps the ex
 pointer gave it. MoireDesk lives in the menu bar, sits behind your desktop icons, and lets every
 click through.
 
+![The colours turn slowly everywhere, and faster around the pointer as it moves](docs/demo.gif)
+
+*Rendered offscreen by MoireDesk's own GPU code, with a pointer drawn in, at half size (a
+full-size GIF would be about 60 MB). Shrinking softens the finest stripes. Here is a piece at
+actual pixels:*
+
 ![Part of the screen at actual pixels, after a few seconds of moving the pointer](docs/moiredesk.png)
 
 ## Requirements
@@ -71,8 +77,8 @@ drives it, so a second chip isn't woken up.
 
 On the test Mac, one frame of the built-in Retina screen takes about 6–8 ms of GPU time on the
 Intel graphics (the GPU is about a fifth to a quarter busy at 30 frames per second) and about
-1–2 ms on the AMD. On
-battery, use **Pause**, or lower the frame rates (`spinFPS…` in `Sources/MoireSettings.swift`).
+1–2 ms on the AMD. On battery, use **Pause**, or lower the frame rates (`spinFPS…` in
+`Sources/MoireSettings.swift`).
 
 ## Change the look
 
@@ -112,6 +118,17 @@ This compiles the shaders on every graphics chip of the Mac, checks that the spi
 up with the still background, checks the extra turn near the pointer, times whole-screen frames,
 and saves pictures and `report.txt` to `build/test-out`.
 
+## Remake the animation
+
+```
+./build.sh demo
+python3 tools/make_demo.py
+```
+
+The first renders 9 seconds of a piece of a non-Retina screen to `build/demo-frames`, 20 frames
+per second, with the app's own rules for the pointer. The second draws the pointer in and writes
+`docs/demo.gif`. It needs Pillow (`pip3 install pillow`) and ffmpeg.
+
 ## How it works
 
 - It's Swift and Metal. The shaders are compiled when the app starts, from source in
@@ -139,7 +156,9 @@ and saves pictures and `report.txt` to `build/test-out`.
 | `Sources/Info.plist` | the app's bundle info |
 | `playground/index.html` | the same wallpaper in WebGL2, with sliders |
 | `tools/moiretest.swift` | the offscreen GPU test |
-| `build.sh` | build, install, uninstall, test and zip |
+| `tools/demo.swift`, `tools/make_demo.py` | render the README animation |
+| `docs/` | the README's pictures |
+| `build.sh` | build, install, uninstall, test, zip, and the demo frames |
 
 ## License
 

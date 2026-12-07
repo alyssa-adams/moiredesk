@@ -7,6 +7,8 @@
 #   ./build.sh test         build and run moiretest: checks the GPU code on every GPU of this
 #                           Mac, times it, and saves pictures and report.txt to build/test-out
 #   ./build.sh dist         build, then zip it to build/MoireDesk.zip (for a GitHub release)
+#   ./build.sh demo         render the frames of the README animation to build/demo-frames
+#                           (then: python3 tools/make_demo.py, which needs Pillow and ffmpeg)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -72,10 +74,18 @@ case "${1:-build}" in
       -framework UniformTypeIdentifiers
     codesign --force --sign - "$OUT/moiretest"
     "$OUT/moiretest" "$OUT/test-out" ;;
+  demo)
+    arch=$(uname -m)
+    swiftc_for "$arch" -module-name demo -o "$OUT/demo" tools/demo.swift \
+      Sources/MoireSettings.swift Sources/MoireShaders.swift Sources/MoireGPU.swift \
+      -framework AppKit -framework Metal -framework CoreGraphics -framework ImageIO \
+      -framework UniformTypeIdentifiers
+    codesign --force --sign - "$OUT/demo"
+    "$OUT/demo" "$OUT/demo-frames" ;;
   dist)
     build
     rm -f "$OUT/MoireDesk.zip"
     ditto -c -k --keepParent --norsrc --noextattr --noacl "$APP" "$OUT/MoireDesk.zip"
     echo "packed $OUT/MoireDesk.zip" ;;
-  *) echo "usage: ./build.sh [build | install | uninstall | test | dist]" >&2; exit 1 ;;
+  *) echo "usage: ./build.sh [build | install | uninstall | test | dist | demo]" >&2; exit 1 ;;
 esac
