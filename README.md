@@ -1,10 +1,15 @@
 # MoireDesk
 
-An interactive wallpaper for the Mac: a colour moiré across the whole desktop. The colours turn
-slowly everywhere, and faster around the pointer while it moves over the desktop. The faster part
-fades out with distance, so there is no visible edge, and each spot keeps the extra turn the
-pointer gave it. MoireDesk lives in the menu bar, sits behind your desktop icons, and lets every
-click through.
+A small menu-bar app for the Mac that is two things at once:
+
+- **an interactive wallpaper**: a colour moiré across the whole desktop, which turns slowly
+  everywhere and faster around the pointer;
+- **a screensaver that melts your screen**, starting from the live screen with no black and
+  no jump.
+
+Both can be given your own colours.
+
+## The wallpaper
 
 ![The colours turn slowly everywhere, and faster around the pointer as it moves](docs/demo.gif)
 
@@ -14,13 +19,49 @@ actual pixels:*
 
 ![Part of the screen at actual pixels, after a few seconds of moving the pointer](docs/moiredesk.png)
 
+The colours turn slowly everywhere, and faster around the pointer while it moves over the
+desktop. The faster part fades out with distance, so there is no visible edge, and each spot
+keeps the extra turn the pointer gave it. The wallpaper sits behind your desktop icons and lets
+every click through.
+
+## The screensaver
+
+![The melt on a made-up desktop: waterfalls of paint pour down over the windows, with a rainbow showing through the tears](docs/melt.gif)
+
+*30 seconds of melt at 3× speed, rendered by MoireDesk's own code. The desktop is a made-up
+picture, not a real screen.*
+
+When it starts, MoireDesk takes a still of each display and slowly melts it. Bright parts drip
+down in waterfalls, and where the paint tears open, a slowly shifting rainbow (or your own
+colours) "behind the screen" shows through and gets pulled down with the flow. Every start
+places the waterfalls differently.
+
+- **It begins on the live screen.** The first frame is the screen exactly as it was a moment
+  before, pixel for pixel, on every display in the same step. Then it melts.
+- It starts after an idle time you choose in the menu, when you push the pointer into the
+  lower-left corner of the screen, or from the menu.
+- It ends at the first key, click, scroll or mouse movement.
+- One melt per display, drawn with Metal on the graphics chip that already drives that display.
+  30 frames per second, then 20 after 10 minutes (the melt slows down to match), so it can
+  run all night.
+- No network access. The picture of the screen stays in memory and is never saved or sent
+  anywhere. Besides its own settings, the only file MoireDesk writes is a small text log: when
+  each melt started and ended, and why.
+
 ## Requirements
 
 - macOS 14 (Sonoma) or newer.
-- Tested only on an Intel MacBook Pro 16-inch (Intel UHD 630 and AMD Radeon Pro 5300M) with
-  macOS 26, on its built-in Retina screen and an external monitor. The app is also built for
-  Apple Silicon, but it hasn't been tried on one yet. If you run it on one, an issue saying how
-  it went is very welcome.
+- For the screensaver: Screen Recording permission (see [below](#screen-recording-permission)).
+  The wallpaper needs no permission.
+- Tested on one Mac only: an Intel MacBook Pro 16-inch (Intel UHD 630 and AMD Radeon Pro 5300M)
+  with macOS 26. Not tried yet:
+  - Apple Silicon (the app is built for it);
+  - the screensaver with two displays (the wallpaper has run on two);
+  - locking the screen as the melt ends, for Macs that ask for the password after the
+    screensaver (see [The lock screen](#the-lock-screen));
+  - macOS's own screensaver set to a time as well (see [Idle time](#idle-time)).
+
+  If you try one of these, an issue saying how it went is very welcome.
 
 ## Install
 
@@ -33,6 +74,7 @@ actual pixels:*
    1. Close the message.
    2. Open System Settings → Privacy & Security and scroll down to the message about MoireDesk.
    3. Click **Open Anyway** and confirm.
+4. For the screensaver, give the permission in the next section.
 
 ### Build it yourself
 
@@ -44,28 +86,124 @@ cd moiredesk
 ./build.sh install
 ```
 
-This builds the app, copies it to `~/Applications` and starts it. An app built on your own Mac
-opens without the Privacy & Security step.
+This builds the app for Intel and Apple Silicon Macs (a few minutes), copies it to
+`~/Applications` and starts it. An app built on your own Mac opens without the Privacy & Security
+step.
+
+### Screen Recording permission
+
+To melt what is on the screen, MoireDesk has to take a picture of it, and macOS allows that only
+with Screen Recording permission. MoireDesk asks for it the first time it runs:
+
+1. Open **System Settings → Privacy & Security → Screen & System Audio Recording**.
+2. Turn **MoireDesk** on.
+3. Choose **Quit & Reopen**.
+
+Until then the wallpaper works and the screensaver stays off; the menu shows **Allow Screen
+Recording…**, which opens that page of System Settings.
+
+- macOS 15 and newer may ask again from time to time whether MoireDesk may go on recording the
+  screen.
+- If you build the app yourself, every new build needs the permission again: the build has no
+  developer signature, so to macOS it is a new program each time. `./build.sh install` makes
+  macOS forget the old permission, so that it asks again.
+
+### Two macOS settings to check
+
+- **System Settings → Lock Screen → Start Screen Saver when inactive: Never.** MoireDesk has
+  its own idle time, in its menu. See [Idle time](#idle-time).
+- **System Settings → Desktop & Dock → Hot Corners: lower left "–".** MoireDesk uses that
+  corner only if macOS has no action of its own there.
 
 ## Use
 
 A hexagon-grid icon appears in the menu bar. Its menu has:
 
-- **Colour** or **Black & White**: the colour scheme. The pattern and the motion stay the same.
-- **Pause**: stops drawing. The current picture stays.
+- **Colour**, **Black & White** or **Custom**: the wallpaper's colour scheme. The pattern and
+  the motion stay the same. Custom appears once you have picked colours.
+- **Colours…**: opens the [Colours window](#your-own-colours).
+- **Start Screensaver Now**
+- **Screensaver**: switches the screensaver on or off.
+- **Start When Idle**: after 1, 5, 10 or 30 minutes, after 1 hour, or never.
+- A grey line that says what starts the screensaver, or what is missing.
+- **Pause**: stops drawing the wallpaper. The current picture stays.
 - **Start at Login**
-- **Quit MoireDesk**: your normal wallpaper comes back.
+- **Quit MoireDesk**: your normal wallpaper comes back. There is no screensaver while MoireDesk
+  is not running.
+
+### Your own colours
+
+**Colours…** opens a window with two rows of colour swatches. Click a swatch to change it with
+the macOS colour picker. **+** adds a colour next to the swatch whose picker is open (or at the
+end), **−** takes that one away (or the last one).
+
+- **Wallpaper**: 2 to 8 colours, and **Edges**, from sharp to soft: how wide the ramp between
+  two colours is. Picked colours become the scheme **Custom**, and the desktop follows every
+  change at once. They are shown exactly as picked: the strong contrast that the scheme Colour
+  puts on its own colours would turn a pastel white, so picked colours skip it. **Default
+  Colours** and **Black & White** go back to the two ready-made schemes; your colours stay
+  under **Custom** in the menu.
+- **Screensaver**: 1 to 8 colours for the colour screen behind the melting picture. They follow
+  one another slowly, and the melt's own waves of colour tint them a little. **Default Colours**
+  brings back the rainbow. **Preview** starts the screensaver.
+
+### Idle time
+
+**Start When Idle** in the menu sets after how long without a key or the mouse the screensaver
+starts. Until you choose something there, MoireDesk follows macOS's own setting (System Settings
+→ Lock Screen → Start Screen Saver when inactive).
+
+It is best to set macOS's own screensaver to **Never**: then the menu alone decides, and the
+screen only ever melts. If macOS's own screensaver has a time and that time is the shorter one,
+the melt starts then, a few seconds ahead of it, and MoireDesk tells macOS that the display is
+in use so that macOS's screensaver does not start on top. The grey line in the menu says so.
+With **Never** in the menu, MoireDesk starts nothing by itself.
+
+Like macOS's own screensaver, the melt does not start by itself while something keeps the
+display awake, such as a film or a call.
+
+### The hot corner
+
+Push the pointer into the lower-left corner of a screen: the melt starts at once. (With two
+displays, a corner through which the pointer can go on to the other display does not count.)
+To use another corner or none:
+
+```
+defaults write io.github.alyssa-adams.moiredesk saverCorner br
+```
+
+with `bl`, `br`, `tl`, `tr` or `none`, then quit and reopen MoireDesk.
+
+### The lock screen
+
+MoireDesk follows macOS's setting **Require password after screen saver begins or display is
+turned off** (System Settings → Lock Screen).
+
+- If that is **Never**, the melt ends on your desktop.
+- Otherwise MoireDesk locks the screen as the melt ends, once the melt has shown for the time
+  chosen there (immediately, after 5 seconds, …). It takes its windows away only once the
+  lock screen is up, so the desktop does not show unlocked. While the melt shows, the Mac is
+  not locked yet: the first input brings the lock screen. This path has not been tried on a
+  real Mac yet.
+
+Two ends come without the lock on purpose: input in the first tenth of a second after the melt
+appears (you were still there), and a **Preview** from the Colours window, unless it ran for
+longer than the idle time. To never lock:
+
+```
+defaults write io.github.alyssa-adams.moiredesk saverLock never
+```
 
 ## Uninstall
 
 1. In the menu, turn off **Start at Login**, then choose **Quit MoireDesk**.
 2. Delete `MoireDesk.app`. Or run `./build.sh uninstall` in the repository folder, which also
-   deletes its saved settings.
+   deletes its saved settings, its log and its Screen Recording permission.
 
 ## Power use
 
-The colours of the whole screen change on every frame, so MoireDesk redraws every screen on
-every frame:
+**Wallpaper.** The colours of the whole screen change on every frame, so MoireDesk redraws
+every screen on every frame:
 
 - 60 frames per second while the pointer moves over the desktop,
 - 30 while it rests on the desktop,
@@ -80,7 +218,13 @@ Intel graphics (the GPU is about a fifth to a quarter busy at 30 frames per seco
 1–2 ms on the AMD. On battery, use **Pause**, or lower the frame rates (`spinFPS…` in
 `Sources/MoireSettings.swift`).
 
+**Screensaver.** 30 frames per second for the first 10 minutes, then 20. The melt is simulated
+at one pixel per point (half resolution on a Retina display). It ends when the display goes to
+sleep.
+
 ## Change the look
+
+### Wallpaper
 
 1. Open `playground/index.html` in a browser with WebGL2 (Safari, Chrome and Firefox have it).
    It is the same wallpaper with sliders. The colour sliders are open; **Show all sliders**
@@ -106,7 +250,18 @@ Intel graphics (the GPU is about a fifth to a quarter busy at 30 frames per seco
 
    - Not in the app yet: `sCatch` below 60 (the app always uses 60, "never"), `linger` and
      `settleTo`.
+   - Not in the playground: the Colours window's flat colours with a ramp between them (`palEdge`).
 4. Run `./build.sh install`.
+
+### Screensaver
+
+Open `playground/melt.html` in a browser. It runs the same melt in WebGL. Drop a screenshot of
+your own screen onto it, move the sliders, then click **Copy settings** and copy the values into
+`Sources/MeltSettings.swift` (the names are the same). Rebuild with `./build.sh install`.
+
+Test with a screenshot of what is really on your screen: "Only bright drips" decides how much
+dark areas melt, and a mostly dark screen hardly moves at high values. The playground always
+shows the rainbow behind; picked colours are only in the app.
 
 ## Check the GPU code
 
@@ -114,11 +269,19 @@ Intel graphics (the GPU is about a fifth to a quarter busy at 30 frames per seco
 ./build.sh test
 ```
 
-This compiles the shaders on every graphics chip of the Mac, checks that the spinning colours line
-up with the still background, checks the extra turn near the pointer, times whole-screen frames,
-and saves pictures and `report.txt` to `build/test-out`.
+This compiles every shader on every graphics chip of the Mac and saves pictures and two reports
+to `build/test-out`:
 
-## Remake the animation
+- `report.txt`, the wallpaper: the spinning colours line up with the still background, the extra
+  turn near the pointer is right, picked colours show exactly as picked, and how long
+  whole-screen frames take.
+- `melt-report.txt`, the screensaver: the first frame is the picture itself, pixel for pixel;
+  20 seconds of melt of a made-up desktop, with the rainbow and with picked colours behind; and
+  how long the frames take.
+
+## Remake the animations
+
+The wallpaper's:
 
 ```
 ./build.sh demo
@@ -129,10 +292,24 @@ The first renders 9 seconds of a piece of a non-Retina screen to `build/demo-fra
 per second, with the app's own rules for the pointer. The second draws the pointer in and writes
 `docs/demo.gif`. It needs Pillow (`pip3 install pillow`) and ffmpeg.
 
+The screensaver's:
+
+```
+./build.sh meltdemo
+tools/make_melt_gif.sh
+```
+
+The first draws a made-up desktop and renders 30 seconds of its melt to `build/melt-frames`.
+The second writes `docs/melt.gif`. It needs ffmpeg.
+
 ## How it works
 
-- It's Swift and Metal. The shaders are compiled when the app starts, from source in
-  `Sources/MoireShaders.swift`, so building needs no Xcode and no `metal` compiler.
+It's Swift and Metal. The shaders are compiled when the app starts, from source in
+`Sources/MoireShaders.swift` and `Sources/MeltShaders.swift`, so building needs no Xcode and no
+`metal` compiler.
+
+### Wallpaper
+
 - The pattern is a swirled noise field cut into many thin bands. Where the bands are finer than
   a pixel or two, they fall unevenly on the pixel grid, and that aliasing is the moiré. The
   band value of each pixel is computed once per screen and kept.
@@ -141,24 +318,76 @@ per second, with the app's own rules for the pointer. The second draws the point
   exp(−3 (distance / size)²), so the faster part has no edge.
 - Colours can blend straight (sRGB), in OKLab or in OKLCh ([OKLab by Björn
   Ottosson](https://bottosson.github.io/posts/oklab/)). Then mid-tones, contrast, brightness and
-  saturation are applied.
+  saturation are applied. Picked colours skip that grading.
 - On a non-Retina screen the pattern is drawn with the pixels of a Retina screen, so it looks
   the same, only larger.
+
+### Screensaver
+
+- **Why it is in an app and not a screensaver module.** macOS starts every screensaver module
+  with an animation of its own: the desktop shrinks and fades through black, and the screen
+  stays black until the module has drawn. A module cannot cover that. So MoireDesk shows the
+  melt itself, in its own windows, and macOS's screensaver never has to start.
+- **The start.** The wallpaper stands still, and a picture of each display is taken, as the
+  display shows it. A borderless window over each display, above everything else, then shows
+  that same picture: all displays in one step. From there it melts. The colours are kept in
+  each display's own colour space, so nothing shifts. The whole start takes about a quarter of
+  a second.
+- **The melt.** Each pixel has a speed. Inside the waterfalls, bright paint gains speed and dim
+  paint is held back by drag. Where moving paint tears away from slower paint above it, the
+  colour screen behind shows through and flows on with it. Parts that haven't moved yet are
+  drawn from the full-resolution still.
+- **The end.** A key, a click, scrolling, or the mouse moving more than 6 points. (After a
+  start by hand the mouse may still move for a moment: 0.4 s after the hot corner, 1 s after
+  the menu.) A second thread also watches for input: if the app itself is stuck, that thread
+  takes the windows away and restarts the app, so the screen can never stay covered.
+- **Calls that are not in Apple's public SDK.** A few are used, each looked up by name and each
+  optional: the picture of the screen (`CGWindowListCreateImage`), locking the screen, hiding
+  the pointer while another app is in front, and removing the windows from the second thread.
+  A macOS update can change them. If the picture can't be taken, the screensaver doesn't start.
+- **The log** is `~/Library/Logs/MoireDesk/screensaver.log`: every start and end, with times.
+  It starts over past 256 KB.
+
+### Settings without a menu item
+
+```
+defaults write io.github.alyssa-adams.moiredesk <key> <value>
+```
+
+| Key | Values | What |
+|---|---|---|
+| `saverCorner` | `bl`, `br`, `tl`, `tr`, `none` | the hot corner (default `bl`) |
+| `saverIdle` | seconds | the menu's Start When Idle; any number of seconds, `0` = never |
+| `saverLock` | `system`, `never` | lock as the melt ends when macOS asks for the password (default `system`) |
+| `saverTrace` | `true`, `false` | hold the still 0.6 s longer and log a check of each start: small patches of the screen, with the melt's window up, against the picture taken before (default `false`) |
+
+Quit and reopen MoireDesk after changing one.
+
+## Known limits
+
+- While the melt shows, the Mac is not locked. If MoireDesk is killed or crashes then, its
+  windows go at once and the desktop shows.
+- After a start from the hot corner the pointer can stay visible.
+- A start from the menu waits 0.7 s for the menu to fade, so that the menu isn't in the picture.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `Sources/MoireApp.swift` | the app: screens, menu, frame timing, sleep and lock handling |
-| `Sources/MoireGPU.swift` | Metal setup and drawing |
-| `Sources/MoireShaders.swift` | the Metal shaders |
-| `Sources/MoireSettings.swift` | every setting of the look |
+| `Sources/MoireGPU.swift`, `MoireShaders.swift` | the wallpaper on the GPU |
+| `Sources/MoireSettings.swift` | every setting of the wallpaper's look |
+| `Sources/Screensaver.swift` | the screensaver: starts, the windows, input, lock, log |
+| `Sources/MeltRenderer.swift`, `MeltShaders.swift` | the melt on the GPU |
+| `Sources/MeltSettings.swift` | every setting of the melt's look |
+| `Sources/ColoursWindow.swift` | the Colours window |
 | `Sources/Info.plist` | the app's bundle info |
-| `playground/index.html` | the same wallpaper in WebGL2, with sliders |
-| `tools/moiretest.swift` | the offscreen GPU test |
-| `tools/demo.swift`, `tools/make_demo.py` | render the README animation |
+| `playground/index.html`, `playground/melt.html` | the wallpaper and the melt in WebGL2, with sliders |
+| `tools/moiretest.swift`, `tools/melttest.swift` | the offscreen GPU tests |
+| `tools/demo.swift`, `tools/make_demo.py` | render the wallpaper's README animation |
+| `tools/meltdemo.swift`, `tools/make_melt_gif.sh` | render the screensaver's README animation |
 | `docs/` | the README's pictures |
-| `build.sh` | build, install, uninstall, test, zip, and the demo frames |
+| `build.sh` | build, install, uninstall, test, zip, and the animations' frames |
 
 ## License
 

@@ -14,6 +14,12 @@
 // Colour: the palette is blended in sRGB, OKLab or OKLCh, darkened halfway between colours
 // (gap), then graded (mid-tones, contrast, brightness, saturation) as the very last step of
 // every style, as in the playground.
+//
+// Not in the playground: palEdge, for colours picked in the Colours window. They are shown as
+// picked (no grading), so the grading's strong contrast is not there to make flat bands of
+// them; with palEdge each colour is flat instead, with a ramp that wide (in colour steps) to
+// the next. It is one line, marked [palEdge]: MoireGPU leaves that line out if the source does
+// not compile with it.
 
 let moireShaderSource = #"""
 #include <metal_stdlib>
@@ -41,7 +47,7 @@ struct MoireU {
     float oHeight, oSheen, oShine, oContour;  // light height; sheen; sheen sharpness; follows the band
     float gradK, pad3, pad4, pad5;            // band slope per pixel -> field slope per pattern unit
     float blend, gap, contrast, bright;       // colour: blend mode 0/1/2; dark between colours; grading
-    float gamma, spinG, pad6, pad7;           // mid-tones; the whole-screen turn (cycles, 0...1)
+    float gamma, spinG, palEdge, pad7;        // mid-tones; the whole-screen turn (cycles, 0...1); picked colours' edges
 };
 
 // One spin step: add amount * exp(-3 (d/size)²) cycles to each pixel of a rectangle
@@ -117,6 +123,7 @@ static float3 pal(float h, float w, constant MoireU& u, constant float4* P, cons
     float i = floor(t), f = t - i, f0 = f;
     float hard = w > 1e-4 ? clamp((f - 0.5) / w + 0.5, 0.0, 1.0) : step(0.5, f);
     f = mix(hard, f, u.palSmooth);
+    if (u.palEdge > 0.0) f = clamp((f0 - 0.5) / max(u.palEdge, w) + 0.5, 0.0, 1.0);   // [palEdge] flat colours, a ramp this wide between them
     int a = clamp(int(i), 0, int(n) - 1);
     int b = (a + 1) % int(n);
     float3 c = blendPal(a, b, f, u, P, L);

@@ -13,6 +13,14 @@
 // the cursor moves over the desktop, 30 while it rests there, 15 while it is over app windows.
 // Nothing is drawn while the screens sleep or are locked, the screensaver runs, or a screen is
 // fully covered.
+//
+// The app is also the screensaver (Screensaver.swift): the screen melts, starting from the live
+// screen. The wallpaper stands still from the moment the melt takes its picture of the screen
+// until the melt is over (suspend reason "melt").
+//
+// Colours: two ready-made schemes, and "Custom": the colours picked in the Colours window
+// (ColoursWindow.swift), which also holds the colours behind the screensaver's melting picture.
+// Kept in UserDefaults: colours (colour | blackAndWhite | custom), customColours, customEdges.
 
 import AppKit
 import Metal
@@ -212,7 +220,16 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pauseItem: NSMenuItem?
     private var colourItems: [(MoireSettings.Colours, NSMenuItem)] = []
     private var colours: MoireSettings.Colours = .colour
+    private var customColours: [UInt32] = []       // picked in the Colours window (fewer than 2: none yet)
+    private var customEdges = 0.3                  // 0 sharp ... 1 soft
+    private var coloursWindow: ColoursWindow?
     private var loginItem: NSMenuItem?
+    private var saverItem: NSMenuItem?
+    private var saverStatusItem: NSMenuItem?
+    private var saverStartItem: NSMenuItem?
+    private var saverPermissionItem: NSMenuItem?
+    private var saverIdleItem: NSMenuItem?              // "Start When Idle", with the times below it
+    private var saverIdleItems: [NSMenuItem] = []
     private var monitor: Any?
     private var poll: Timer?
     private var rebuildPending = false
@@ -233,12 +250,22 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var layerCacheAt: CFTimeInterval = 0
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        if let saved = UserDefaults.standard.string(forKey: "colours"), let c = MoireSettings.Colours(rawValue: saved) {
+        let d = UserDefaults.standard
+        if let saved = d.array(forKey: "customColours") as? [Int], saved.count >= 2 {
+            customColours = saved.prefix(8).map { UInt32(truncatingIfNeeded: $0) & 0xffffff }
+            customEdges = min(1, max(0, d.object(forKey: "customEdges") as? Double ?? 0.3))
+        }
+        if let saved = d.string(forKey: "colours"), let c = MoireSettings.Colours(rawValue: saved) {
             colours = c
         }
-        settings.apply(colours)
+        if colours == .custom, customColours.count < 2 { colours = .colour }
+        applyColours()
         buildMenu()
         rebuild()
+        if colours == .custom, !MoireGPU.ramps {       // known only now that the shaders are compiled
+            applyColours()
+            redraw()
+        }
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -266,9 +293,21 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // a slow poll backs it up in case the monitor is not delivered.
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] _ in
             self?.wake()
+            Screensaver.shared.pointerAt(NSEvent.mouseLocation)      // its hot corner
         }
-        poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.wake() }
+        poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.wake()
+            Screensaver.shared.pointerAt(NSEvent.mouseLocation)
+        }
         poll?.tolerance = 0.2
+
+        // The screensaver: while it takes its picture and melts it, the wallpaper stands still
+        Screensaver.shared.freezeWallpaper = { [weak self] on in self?.suspend("melt", on) }
+        Screensaver.shared.start()
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        Screensaver.shared.appWillQuit()
     }
 
     // MARK: screens
@@ -453,13 +492,44 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         l.target = self
         let q = NSMenuItem(title: "Quit MoireDesk", action: #selector(quit), keyEquivalent: "q")
         q.target = self
-        for (c, title) in [(MoireSettings.Colours.colour, "Colour"), (.blackAndWhite, "Black & White")] {
+        for (c, title) in [(MoireSettings.Colours.colour, "Colour"), (.blackAndWhite, "Black & White"), (.custom, "Custom")] {
             let it = NSMenuItem(title: title, action: #selector(pickColours(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = c.rawValue
             menu.addItem(it)
             colourItems.append((c, it))
         }
+        let ce = NSMenuItem(title: "Colours…", action: #selector(openColours), keyEquivalent: "")
+        ce.target = self
+        menu.addItem(ce)
+        menu.addItem(.separator())
+        // The screensaver
+        let ss = NSMenuItem(title: "Start Screensaver Now", action: #selector(startSaver), keyEquivalent: "")
+        ss.target = self
+        let so = NSMenuItem(title: "Screensaver", action: #selector(toggleSaver), keyEquivalent: "")
+        so.target = self
+        let st = NSMenuItem(title: "", action: nil, keyEquivalent: "")       // what starts it, or what it is waiting for
+        st.isEnabled = false
+        let sp = NSMenuItem(title: "Allow Screen Recording…", action: #selector(allowRecording), keyEquivalent: "")
+        sp.target = self
+        // After how long without a key or the mouse it starts by itself
+        let si = NSMenuItem(title: "Start When Idle", action: nil, keyEquivalent: "")
+        let times = NSMenu(title: si.title)
+        for (title, seconds) in Screensaver.idleChoices {
+            if seconds == 0 { times.addItem(.separator()) }                   // Never, apart from the times
+            let it = NSMenuItem(title: title, action: #selector(pickIdle(_:)), keyEquivalent: "")
+            it.target = self
+            it.tag = Int(seconds)
+            times.addItem(it)
+            saverIdleItems.append(it)
+        }
+        si.submenu = times
+        saverIdleItem = si
+        menu.addItem(ss)
+        menu.addItem(so)
+        menu.addItem(si)
+        menu.addItem(st)
+        menu.addItem(sp)
         menu.addItem(.separator())
         menu.addItem(p)
         menu.addItem(l)
@@ -469,20 +539,152 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
         pauseItem = p
         loginItem = l
+        saverStartItem = ss
+        saverItem = so
+        saverStatusItem = st
+        saverPermissionItem = sp
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         pauseItem?.state = userPaused ? .on : .off
-        for (c, it) in colourItems { it.state = c == colours ? .on : .off }
+        for (c, it) in colourItems {
+            it.state = c == colours ? .on : .off
+            if c == .custom { it.isHidden = customColours.count < 2 }      // nothing picked yet
+        }
         loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let saver = Screensaver.shared
+        saverItem?.state = saver.isOn ? .on : .off
+        saverStatusItem?.title = saver.statusLine
+        saverStartItem?.isHidden = !saver.isOn || saver.needsPermission
+        saverPermissionItem?.isHidden = !saver.needsPermission
+        saverIdleItem?.isHidden = !saver.isOn
+        let idle = Int(saver.idleChoice)
+        for it in saverIdleItems { it.state = it.tag == idle ? .on : .off }
     }
+
+    @objc private func pickIdle(_ sender: NSMenuItem) { Screensaver.shared.idleChoice = Double(sender.tag) }
+    @objc private func startSaver() { Screensaver.shared.startFromMenu() }
+    @objc private func toggleSaver() { Screensaver.shared.isOn.toggle() }
+    @objc private func allowRecording() { Screensaver.shared.askForPermission() }
+
+    // MARK: colours
 
     @objc private func pickColours(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let c = MoireSettings.Colours(rawValue: raw), c != colours else { return }
+        choose(c)
+    }
+
+    /// Changes the wallpaper's colour scheme (from the menu or the Colours window)
+    private func choose(_ c: MoireSettings.Colours) {
+        if c == .custom, customColours.count < 2 { return }
         colours = c
         UserDefaults.standard.set(c.rawValue, forKey: "colours")
-        settings.apply(c)
-        screens.forEach { $0.drawBackground(settings) }     // the area around the cursor follows on its next frame
+        applyColours()
+        redraw()
+        if let w = coloursWindow {
+            let (shown, edges) = shownWallpaper
+            w.setWallpaper(shown, edges: edges)
+        }
+    }
+
+    /// Puts the chosen scheme into the settings
+    private func applyColours() {
+        if colours == .custom {
+            settings.pick(customColours, edges: Float(customEdges), ramps: MoireGPU.ramps)
+        } else {
+            settings.apply(colours)
+        }
+    }
+
+    /// Shows the wallpaper in the colours as they are now
+    private func redraw() {
+        guard settings.style == .spin else {
+            screens.forEach { $0.drawBackground(settings) }     // the area around the cursor follows on its next frame
+            return
+        }
+        // Spin draws every frame from the settings, so the next frame has the new colours. While
+        // the frames stand still, draw one here; but never under the screensaver's hand-over.
+        if link?.isPaused ?? true, !suspendReasons.contains("melt") {
+            screens.forEach { $0.drawSpin(turn: turn, cursor: pos, amount: 0, settings: settings) }
+        }
+    }
+
+    /// The wallpaper's colours as the Colours window shows them: the picked ones, or a ready-made
+    /// scheme's colours as they look on the screen, with the edges setting that comes nearest
+    private var shownWallpaper: ([UInt32], Double) {
+        switch colours {
+        case .custom: return (customColours, customEdges)
+        case .colour: return (settings.shownPalette, 0.3)
+        case .blackAndWhite: return (settings.shownPalette, 0)
+        }
+    }
+
+    /// The screensaver's colours as swatches: the picked ones, or its own rainbow as the main
+    /// screen shows it
+    private func saverSwatches() -> [NSColor] {
+        if let picked = Screensaver.shared.colours { return picked.map { NSColor(wide: $0) } }
+        let screen = NSScreen.main?.colorSpace
+        let space = screen.flatMap { $0.colorSpaceModel == .rgb ? $0 : nil } ?? .sRGB
+        return MeltSettings().rainbow.map {
+            NSColor(colorSpace: space, components: [CGFloat($0.x), CGFloat($0.y), CGFloat($0.z), 1], count: 4)
+        }
+    }
+
+    @objc private func openColours() {
+        let w = coloursWindow ?? makeColoursWindow()
+        coloursWindow = w
+        let (shown, edges) = shownWallpaper
+        w.setWallpaper(shown, edges: edges)
+        w.setSaver(saverSwatches())
+        w.show()                // (its Preview button is set as it comes to the front)
+    }
+
+    private func makeColoursWindow() -> ColoursWindow {
+        editKeys()
+        let w = ColoursWindow()
+        w.onWallpaper = { [weak self] picked, edges in
+            guard let self, picked.count >= 2 else { return }
+            self.customColours = Array(picked.prefix(8))
+            self.customEdges = min(1, max(0, edges))
+            self.colours = .custom
+            let d = UserDefaults.standard
+            d.set(self.customColours.map { Int($0) }, forKey: "customColours")
+            d.set(self.customEdges, forKey: "customEdges")
+            d.set(MoireSettings.Colours.custom.rawValue, forKey: "colours")
+            self.applyColours()
+            self.redraw()
+        }
+        w.onPreset = { [weak self] c in self?.choose(c) }
+        w.onSaver = { [weak self] picked in
+            Screensaver.shared.colours = picked
+            if picked == nil, let self { self.coloursWindow?.setSaver(self.saverSwatches()) }     // back to its own
+        }
+        w.onPreview = { Screensaver.shared.preview() }
+        w.onFront = { [weak w] in
+            let no = Screensaver.shared.whyNotNow
+            w?.setPreview(no == nil, why: no.map { "Not now: \($0)" } ?? "")
+        }
+        return w
+    }
+
+    /// The app shows no menu bar, but the keys of one still work in its windows. Without these,
+    /// a colour code could not be pasted into the colour picker.
+    private func editKeys() {
+        guard NSApp.mainMenu == nil else { return }
+        func menu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+            let m = NSMenu(title: title)
+            for (name, action, key) in items { m.addItem(withTitle: name, action: action, keyEquivalent: key) }
+            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            it.submenu = m
+            return it
+        }
+        let main = NSMenu()
+        main.addItem(menu("MoireDesk", []))
+        main.addItem(menu("File", [("Close Window", #selector(NSWindow.performClose(_:)), "w")]))
+        main.addItem(menu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
+                                   ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                                   ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")]))
+        NSApp.mainMenu = main
     }
 
     @objc private func togglePause() {

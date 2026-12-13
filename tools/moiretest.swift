@@ -4,6 +4,8 @@
 //   - times a whole-screen spin frame, alone and with the cursor's extra-turn step
 //   - checks the extra turn the step adds at the cursor and far from it
 //   - saves PNGs after 4 s of a moving cursor: the full screen and a 1:1 crop
+//   - draws four picked colours (the Colours window's "Custom" scheme) and counts the pixels
+//     that show one of them exactly
 // Usage: moiretest <output folder>
 
 import AppKit
@@ -41,6 +43,8 @@ struct MoireTest {
         let gpu: MoireGPU
         do { gpu = try MoireGPU.get(dev) } catch { say("moire \(name): FAILED \(error)"); return }
         say("moire \(name): shaders compiled; in-place spin step \(gpu.spinStepPSO == nil ? "NOT available" : "available") (read-write tier \(dev.readWriteTextureSupport.rawValue))")
+        say("moire \(name): picked colours as flat bands with a ramp between them: "
+            + (MoireGPU.ramps ? "available" : "NOT available (that shader line did not compile, so Edges mixes a sharp line with a soft blend)"))
         guard let band = gpu.makeBandTexture(width: w, height: h), let bg = makeTarget(dev, w, h), let frame = makeTarget(dev, w, h) else { return }
         let pal = MoireGPU.palette(s)
         var u = MoireUniforms(s, scale: CGFloat(scale))
@@ -134,6 +138,32 @@ struct MoireTest {
             let x = max(0, min(w - cw, Int(last.0) - cw / 2)), y = max(0, min(h - ch, Int(last.1) - ch / 2))
             if let crop = img.cropping(to: CGRect(x: x, y: y, width: cw, height: ch)) {
                 save(crop, maxWidth: 4000, to: out.appendingPathComponent("spin-\(name)-cursor-crop1to1.png"))
+            }
+        }
+
+        // 5. Picked colours (the Colours window): four pastels, shown as picked, each flat with a
+        //    ramp to the next. The default scheme would turn them white.
+        let picked: [UInt32] = [0xf7c8d0, 0xbfe3f0, 0xfff1b5, 0xc9e9c4]
+        var s2 = s
+        s2.pick(picked, edges: 0.3, ramps: MoireGPU.ramps)
+        var u2 = MoireUniforms(s2, scale: CGFloat(scale))
+        u2.originX = u.originX; u2.originY = u.originY; u2.texW = u.texW; u2.texH = u.texH
+        _ = run("picked colours") { cb in
+            gpu.encodeBase(cb, color: frame, band: band, uniforms: u2, palette: MoireGPU.palette(s2))
+            sync(cb, frame)
+        }
+        if let img = readBack(frame) {
+            let px = rgba(img)
+            var exact = 0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                let c = UInt32(px[i]) << 16 | UInt32(px[i + 1]) << 8 | UInt32(px[i + 2])
+                if picked.contains(c) { exact += 1 }
+            }
+            say(String(format: "moire %@: picked colours: %.0f%% of the pixels show one of the four exactly (the rest are on the ramps between two)",
+                       name, Double(exact) * 100 / Double(w * h)))
+            let cw = min(1400, w), ch = min(1000, h)
+            if let crop = img.cropping(to: CGRect(x: (w - cw) / 2, y: (h - ch) / 2, width: cw, height: ch)) {
+                save(crop, maxWidth: 4000, to: out.appendingPathComponent("picked-\(name)-crop1to1.png"))
             }
         }
     }

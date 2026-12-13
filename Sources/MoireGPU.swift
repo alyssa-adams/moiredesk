@@ -17,7 +17,7 @@ struct MoireUniforms {
     var oHeight: Float = 1, oSheen: Float = 0, oShine: Float = 1, oContour: Float = 0
     var gradK: Float = 1, pad3: Float = 0, pad4: Float = 0, pad5: Float = 0
     var blend: Float = 0, gap: Float = 0, contrast: Float = 1, bright: Float = 0
-    var gamma: Float = 1, spinG: Float = 0, pad6: Float = 0, pad7: Float = 0
+    var gamma: Float = 1, spinG: Float = 0, palEdge: Float = 0, pad7: Float = 0
 
     init() {}
 
@@ -53,6 +53,7 @@ struct MoireUniforms {
         contrast = s.contrast
         bright = s.bright
         gamma = max(0.05, s.gamma)
+        palEdge = s.palEdge
     }
 }
 
@@ -73,6 +74,10 @@ final class MoireGPU {
 
     private static var cache: [UInt64: MoireGPU] = [:]
 
+    /// Can the shaders draw picked colours flat with a ramp between them (MoireSettings.palEdge)?
+    /// false once the source has only compiled without that line.
+    private(set) static var ramps = true
+
     static func get(_ device: MTLDevice) throws -> MoireGPU {
         if let g = cache[device.registryID] { return g }
         let g = try MoireGPU(device)
@@ -86,7 +91,15 @@ final class MoireGPU {
         queue = q
         let lib: MTLLibrary
         do { lib = try device.makeLibrary(source: moireShaderSource, options: MTLCompileOptions()) }
-        catch { throw MoireError("shader: \(error)") }
+        catch let first {
+            // Without its newest line (see MoireShaders.swift) the source is the one that has always compiled
+            let plain = moireShaderSource.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.contains("[palEdge]") }.joined(separator: "\n")
+            do { lib = try device.makeLibrary(source: plain, options: MTLCompileOptions()) }
+            catch { throw MoireError("shader: \(first)") }
+            MoireGPU.ramps = false
+            NSLog("MoireDesk: the shaders compile only without the picked colours' ramp: \(first)")
+        }
         guard let v = lib.makeFunction(name: "moire_vertex") else { throw MoireError("no moire_vertex") }
         func make(_ name: String, _ formats: [MTLPixelFormat]) throws -> MTLRenderPipelineState {
             guard let f = lib.makeFunction(name: name) else { throw MoireError("no \(name)") }

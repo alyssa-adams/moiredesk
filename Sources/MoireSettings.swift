@@ -2,6 +2,8 @@
 // (playground/index.html); the README lists which playground key is which setting here.
 // Lengths are in points, so the pattern has the same size on both monitors.
 
+import Foundation
+
 struct MoireSettings {
     // Background
     var scale: Float = 590          // pattern size (pt)
@@ -9,6 +11,8 @@ struct MoireSettings {
     var warp: Float = 3             // swirliness
     var palSmooth: Float = 0.88     // 0 = hard bands
     var palShift: Float = 0
+    var palEdge: Float = 0          // picked colours: each is flat, with a ramp this wide (in colour steps)
+                                    // to the next; 0 = off, the colours blend as palSmooth says
     var palette: [UInt32] = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x1a00ce, 0xff3df8]   // up to 8 colours, in a loop
 
     // Colour (applied to every style, in this order: blend, gap, gamma, contrast, brightness, saturation)
@@ -74,19 +78,52 @@ struct MoireSettings {
     var spinSize: Float = 240       // pt: the boost is 5% at this distance
     var spinRest: Double = 0.01     // part of the boost kept while the cursor rests
 
-    /// The two colour schemes in the menu bar menu. The pattern, cursor and spin stay the same.
+    /// The colour schemes in the menu bar menu: two ready-made ones, and the colours picked in
+    /// the Colours window. The pattern, cursor and spin stay the same.
     /// (Raw values are saved in UserDefaults; an old "rainbow" falls back to the default, .colour.)
-    enum Colours: String { case colour, blackAndWhite }
+    enum Colours: String { case colour, blackAndWhite, custom }
     mutating func apply(_ c: Colours) {
         switch c {
         case .colour:           // the default colours and grading
             palette = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x1a00ce, 0xff3df8]
-            palSmooth = 0.88; palShift = 0
+            palSmooth = 0.88; palShift = 0; palEdge = 0
             blend = 0; gap = 0; gamma = 0.9; contrast = 3; bright = 0.32; sat = 0.84
         case .blackAndWhite:    // hard black and white bands, no grading
             palette = [0x000000, 0xffffff]
-            palSmooth = 0; palShift = 0.28
+            palSmooth = 0; palShift = 0.28; palEdge = 0
             blend = 0; gap = 0; gamma = 1; contrast = 1; bright = 0; sat = 0
+        case .custom:           // the picked colours: see pick(_:edges:ramps:)
+            break
+        }
+    }
+
+    /// Picked colours (0xRRGGBB, 2...8 of them), shown exactly as picked: no grading.
+    /// edges: how the colours meet, from 0 = a sharp line to 1 = a soft blend all the way; in
+    /// between, each colour is flat with a ramp that wide (in colour steps) to the next.
+    /// ramps: false if the shaders can't draw that ramp (MoireGPU.ramps); the edges setting then
+    /// mixes a sharp line with a soft blend instead.
+    mutating func pick(_ colours: [UInt32], edges: Float, ramps: Bool = true) {
+        palette = Array(colours.prefix(8))
+        palShift = 0
+        blend = 0; gap = 0; gamma = 1; contrast = 1; bright = 0; sat = 1
+        let x = min(1, max(0, edges))
+        if x < 0.005 {
+            palSmooth = 0; palEdge = 0
+        } else if ramps {
+            palSmooth = 1; palEdge = x
+        } else {
+            palSmooth = x; palEdge = 0
+        }
+    }
+
+    /// The palette as the screen shows it: each colour after the grading (as grade() in the shaders)
+    var shownPalette: [UInt32] {
+        palette.prefix(8).map { c in
+            var v = [Float((c >> 16) & 255) / 255, Float((c >> 8) & 255) / 255, Float(c & 255) / 255]
+            v = v.map { (pow($0, 1 / max(0.05, gamma)) - 0.5) * contrast + 0.5 + bright }
+            let grey = 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2]
+            let b = v.map { UInt32((min(1, max(0, grey + ($0 - grey) * sat)) * 255).rounded()) }
+            return b[0] << 16 | b[1] << 8 | b[2]
         }
     }
 
