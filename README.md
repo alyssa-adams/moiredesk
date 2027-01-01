@@ -31,10 +31,10 @@ every click through.
 *30 seconds of melt at 3× speed, rendered by MoireDesk's own code. The desktop is a made-up
 picture, not a real screen.*
 
-When it starts, MoireDesk takes a still of each display and slowly melts it. Bright parts drip
-down in waterfalls, and where the paint tears open, a slowly shifting rainbow (or your own
-colours) "behind the screen" shows through and gets pulled down with the flow. Every start
-places the waterfalls differently.
+When it starts, MoireDesk takes a still of each display and slowly melts it without shifting the
+colours of your screen. Bright parts drip down in waterfalls, and as the screen tears open and
+falls away, a live shimmering static backdrop with sparkling rainbow suncatcher light reflections
+(or your own colours) comes into view behind it. Every start places the waterfalls differently.
 
 - **It begins on the live screen.** The first frame is the screen exactly as it was a moment
   before, pixel for pixel, on every display in the same step. Then it melts.
@@ -144,8 +144,8 @@ end), **−** takes that one away (or the last one).
   Colours** and **Black & White** go back to the two ready-made schemes; your colours stay
   under **Custom** in the menu.
 - **Screensaver**: 1 to 8 colours for the colour screen behind the melting picture. They follow
-  one another slowly, and the melt's own waves of colour tint them a little. **Default Colours**
-  brings back the rainbow. **Preview** starts the screensaver.
+  one another slowly. **Default Colours** brings back the rainbow. **Preview** starts the
+  screensaver.
 
 ### Idle time
 
@@ -255,9 +255,19 @@ sleep.
 
 ### Screensaver
 
-Open `playground/melt.html` in a browser. It runs the same melt in WebGL. Drop a screenshot of
-your own screen onto it, move the sliders, then click **Copy settings** and copy the values into
-`Sources/MeltSettings.swift` (the names are the same). Rebuild with `./build.sh install`.
+Open `playground/melt.html` in a browser with WebGL2 (Safari, Chrome and Firefox have it). It
+runs the same melt and shimmering static/suncatcher backdrop with live sliders:
+
+1. Press **B** (or click **Backdrop only**) to preview the static and rainbow suncatcher
+   reflections full-screen while tuning, and press **B** again to see them revealed behind the
+   falling desktop.
+2. Drop a screenshot of your own screen onto the page (or click **Load screenshot…**).
+3. Tune the **Tiny-pixel TV static**, **Background static**, **Suncatcher reflections**,
+   **Rainbow colours**, **Waterfalls**, **Liquid**, and **Colour of the whole melt** sliders to
+   find your preferred look.
+4. Click **Copy settings** and copy the values into `Sources/MeltSettings.swift` (all names are
+   the same; `pixel`, `gloss`, `bump`, `refract`, and `blow` are playground-only). Rebuild with
+   `./build.sh install`.
 
 Test with a screenshot of what is really on your screen: "Only bright drips" decides how much
 dark areas melt, and a mostly dark screen hardly moves at high values. The playground always
@@ -335,8 +345,9 @@ It's Swift and Metal. The shaders are compiled when the app starts, from source 
   a second.
 - **The melt.** Each pixel has a speed. Inside the waterfalls, bright paint gains speed and dim
   paint is held back by drag. Where moving paint tears away from slower paint above it, the
-  colour screen behind shows through and flows on with it. Parts that haven't moved yet are
-  drawn from the full-resolution still.
+  desktop falls away to reveal live tiny-pixel TV static, twinkling frost flecks, and sunlit
+  crystal suncatcher rainbow reflections behind it. Unmelted and falling desktop pixels keep
+  their exact original colours with no hue shift or fringe.
 - **The end.** A key, a click, scrolling, or the mouse moving more than 6 points. (After a
   start by hand the mouse may still move for a moment: 0.4 s after the hot corner, 1 s after
   the menu.) A second thread also watches for input: if the app itself is stuck, that thread

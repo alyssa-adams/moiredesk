@@ -205,7 +205,7 @@ final class ColoursWindow: NSObject, NSWindowDelegate {
         let line = NSBox()
         line.boxType = .separator
         let about = NSTextField(wrappingLabelWithString:
-            "The colours behind the melting picture. They follow one another slowly, and the melt's own waves tint them a little.")
+            "The colours behind the melting picture. They follow one another slowly.")
         about.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         about.textColor = .secondaryLabelColor
         about.preferredMaxLayoutWidth = width - 2 * inset

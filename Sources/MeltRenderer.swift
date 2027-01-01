@@ -10,14 +10,19 @@ struct MeltStepUniforms {
     var wfSpacing: Float = 0, wfCover: Float = 0, wfEdge: Float = 0, wfStagger: Float = 0
     var brightPow: Float = 0, dripVar: Float = 0
     var gravity: Float = 0, maxSpeed: Float = 0, drag: Float = 0, wobble: Float = 0, smooth: Float = 0
-    var bhSpeed: Float = 0, bhSpread: Float = 0, bhSat: Float = 0, bhBright: Float = 0
-    var palN: Float = 0             // how many picked colours (read only by the picked-colours shaders)
 }
 
 struct MeltShowUniforms {
     var outW: Float = 0, outH: Float = 0, t: Float = 0, ramp: Float = 0
     var hue: Float = 0, hueSpeed: Float = 0, hueScale: Float = 0, chroma: Float = 0
     var mark: Float = -1            // >= 0: stamp this code in the corner (a test aid, see melt_show)
+    var bhSpeed: Float = 0, bhSpread: Float = 0, bhSat: Float = 0, bhBright: Float = 0
+    var tvStatic: Float = 0, tvPixel: Float = 0, tvSpeed: Float = 0
+    var stTone: Float = 0, stContrast: Float = 0, stGrain: Float = 0, stCrackle: Float = 0
+    var stCrackleSharp: Float = 0, stSparkle: Float = 0, stSparkleSpeed: Float = 0
+    var sunDensity: Float = 0, sunStrength: Float = 0, sunSize: Float = 0, sunSoft: Float = 0
+    var sunElong: Float = 0, sunStar: Float = 0, sunStarSize: Float = 0, sunDrift: Float = 0, sunWhite: Float = 0
+    var palN: Float = 0             // how many picked colours (read only by the picked-colours shaders)
 }
 
 struct MeltInitUniforms {
@@ -217,8 +222,6 @@ final class MeltRenderer {
         u.wfSpacing = s.wfSpacing * k; u.wfCover = s.wfCover; u.wfEdge = s.wfEdge; u.wfStagger = s.wfStagger
         u.brightPow = s.brightPow; u.dripVar = s.dripVar
         u.gravity = s.gravity * k; u.maxSpeed = s.maxSpeed * k; u.drag = s.drag; u.wobble = s.wobble; u.smooth = s.smooth
-        u.bhSpeed = s.bhSpeed; u.bhSpread = s.bhSpread; u.bhSat = s.bhSat; u.bhBright = s.bhBright
-        u.palN = paletteCount
         return u
     }
 
@@ -271,10 +274,6 @@ final class MeltRenderer {
         var u = stepUniforms(dt: dt)
         enc.setRenderPipelineState(pipes.stepPSO)
         enc.setFragmentBytes(&u, length: MemoryLayout<MeltStepUniforms>.stride, index: 0)
-        if pipes.picked {
-            var p = palette
-            enc.setFragmentBytes(&p, length: MemoryLayout<SIMD4<Float>>.stride * 8, index: 1)
-        }
         enc.setFragmentTexture(state[cur], index: 0)
         enc.setFragmentTexture(extra[cur], index: 1)
         enc.setFragmentTexture(columns, index: 2)
@@ -298,8 +297,21 @@ final class MeltRenderer {
         u.hue = s.hue; u.hueSpeed = s.hueSpeed; u.hueScale = s.hueScale
         u.chroma = s.chroma * Float(target.height) / MeltSettings.referenceHeight
         u.mark = Float(mark)
+        u.bhSpeed = s.bhSpeed; u.bhSpread = s.bhSpread; u.bhSat = s.bhSat; u.bhBright = s.bhBright
+        u.tvStatic = s.tvStatic; u.tvPixel = s.tvPixel; u.tvSpeed = s.tvSpeed
+        u.stTone = s.stTone; u.stContrast = s.stContrast; u.stGrain = s.stGrain
+        u.stCrackle = s.stCrackle; u.stCrackleSharp = s.stCrackleSharp
+        u.stSparkle = s.stSparkle; u.stSparkleSpeed = s.stSparkleSpeed
+        u.sunDensity = s.sunDensity; u.sunStrength = s.sunStrength; u.sunSize = s.sunSize
+        u.sunSoft = s.sunSoft; u.sunElong = s.sunElong; u.sunStar = s.sunStar
+        u.sunStarSize = s.sunStarSize; u.sunDrift = s.sunDrift; u.sunWhite = s.sunWhite
+        u.palN = paletteCount
         enc.setRenderPipelineState(pipes.showPSO)
         enc.setFragmentBytes(&u, length: MemoryLayout<MeltShowUniforms>.stride, index: 0)
+        if pipes.picked {
+            var p = palette
+            enc.setFragmentBytes(&p, length: MemoryLayout<SIMD4<Float>>.stride * 8, index: 1)
+        }
         enc.setFragmentTexture(state[cur], index: 0)
         enc.setFragmentTexture(extra[cur], index: 1)
         enc.setFragmentTexture(orig, index: 2)

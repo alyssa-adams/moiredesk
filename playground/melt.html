@@ -7,7 +7,7 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
     font: 12px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: #e8e8ea; }
   canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
-  #panel { position: fixed; top: 12px; right: 12px; width: 300px; max-height: calc(100vh - 24px);
+  #panel { position: fixed; top: 12px; right: 12px; width: 316px; max-height: calc(100vh - 24px);
     overflow: auto; background: rgba(18, 18, 22, .88); backdrop-filter: blur(10px);
     border: 1px solid #34343c; border-radius: 10px; padding: 10px 12px 12px; box-sizing: border-box; }
   #panel.hidden { display: none; }
@@ -19,7 +19,7 @@
   .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px; }
   .s { margin: 7px 0; }
   .s label { display: flex; justify-content: space-between; gap: 8px; }
-  .s label span:last-child { font-variant-numeric: tabular-nums; color: #a9a9b3; }
+  .s label span:last-child { font-variant-numeric: tabular-nums; color: #a9a9b3; white-space: nowrap; flex-shrink: 0; }
   .s input { width: 100%; margin: 3px 0 0; accent-color: #e8e8ea; }
   .group { color: #8b8b95; margin: 12px 0 2px; text-transform: uppercase; font-size: 10px; letter-spacing: .06em; }
   textarea { width: 100%; height: 70px; box-sizing: border-box; background: #0c0c0f; color: #a9a9b3;
@@ -33,16 +33,19 @@
 <canvas id="c"></canvas>
 <div id="panel">
   <h1>Melt screensaver: tuning page <span id="fps" style="float:right;color:#8b8b95;font-weight:400"></span></h1>
-  <div id="sliders"></div>
-  <div class="row">
-    <button id="restart" class="melt-only">Restart, new waterfalls (R)</button>
-    <button id="load" class="melt-only">Load screenshot…</button>
-    <button id="defaults">Reset sliders</button>
+  <div id="err"></div>
+  <div class="row" style="margin-top:0">
+    <button id="backdrop">Backdrop only (B)</button>
+    <button id="restart" class="melt-only">Restart (R)</button>
     <button id="copy">Copy settings</button>
   </div>
+  <div id="sliders"></div>
+  <div class="row">
+    <button id="load" class="melt-only">Load screenshot…</button>
+    <button id="defaults">Reset sliders</button>
+  </div>
   <textarea id="out" readonly></textarea>
-  <div class="hint melt-only">Waterfall seed: <span id="seed"></span>. Drop a screenshot anywhere (Cmd+Shift+3 saves one to the Desktop). H hides this panel.</div>
-  <div id="err"></div>
+  <div class="hint melt-only">Waterfall seed: <span id="seed"></span>. Drop a screenshot anywhere (Cmd+Shift+3 saves one to the Desktop). B toggles backdrop only; H hides this panel. Click Copy settings and paste the values into Sources/MeltSettings.swift (same names), then rebuild with ./build.sh install.</div>
 </div>
 <input type="file" id="file" accept="image/*" hidden>
 
@@ -59,46 +62,67 @@ if (!gl) fail('WebGL2 is not available in this browser.');
 // at pixel size 1). "Copy settings" gives the values for Sources/MeltSettings.swift (same names).
 const PARAMS = {
   melt: [
+    'Tiny-pixel TV static',
+    ['tvStatic',       'TV static strength',               0, 1, 0.02, 0.24],
+    ['tvPixel',        'TV pixel size (px)',               1, 6, 1, 3],
+    ['tvSpeed',        'TV static speed (Hz)',             0, 30, 1, 22],
+    'Background static',
+    ['stTone',         'Base tone (dark ↔ white)',         0, 1, 0.01, 1],
+    ['stContrast',     'Static grain contrast',            0, 0.5, 0.01, 0],
+    ['stGrain',        'Grain fineness',                   120, 1000, 10, 340],
+    ['stCrackle',      'Snow crackle speed (Hz)',          0, 30, 0.5, 20],
+    ['stCrackleSharp', 'Crackle snap (soft ↔ crisp)',      0, 1, 0.05, 1],
+    ['stSparkle',      'Grain sparkle amount',             0, 1.5, 0.02, 0.78],
+    ['stSparkleSpeed', 'Grain twinkle speed',              0, 3, 0.05, 0.25],
+    'Suncatcher reflections',
+    ['sunDensity',     'Reflection count',                 0, 1, 0.01, 0.72],
+    ['sunStrength',    'Rainbow beam brightness',          0, 1.5, 0.02, 1.1],
+    ['sunSize',        'Prism beam size',                  0.2, 2.0, 0.05, 0.55],
+    ['sunSoft',        'Beam softness',                    0.3, 2.5, 0.05, 1.75],
+    ['sunElong',       'Beam stretch (round ↔ streak)',    0.5, 3.0, 0.05, 0.8],
+    ['sunStar',        'White star glint',                 0, 2.0, 0.05, 0.45],
+    ['sunStarSize',    'Star ray reach',                   0.3, 2.5, 0.05, 0.8],
+    ['sunDrift',       'Crystal sway & twinkle speed',     0, 3, 0.05, 0.75],
+    ['sunWhite',       'White glow mix (vivid ↔ white)',   0, 0.9, 0.02, 0.3],
+    'Rainbow colours',
+    ['bhSpeed',        'Rainbow shift speed (cycles/s)',   0, 0.5, 0.005, 0.245],
+    ['bhSpread',       'Hues across the screen',           0, 3, 0.01, 1.57],
+    ['bhSat',          'Rainbow saturation',               0, 1, 0.01, 1],
+    ['bhBright',       'Overall brightness',               0.1, 1.2, 0.01, 0.73],
     'Timing',
-    ['pixel',       'Pixel size (restarts)',               1, 8, 1, 1],
-    ['delay',       'Still before melting (s)',            0, 10, 0.1, 0],
-    ['buildUp',     'Build-up time (s)',                   1, 120, 1, 1],
+    ['pixel',          'Pixel size (restarts)',            1, 8, 1, 1],
+    ['delay',          'Still before melting (s)',         0, 10, 0.1, 0],
+    ['buildUp',        'Build-up time (s)',                1, 120, 1, 1],
     'Waterfalls (new places every restart)',
-    ['wfSpacing',   'Waterfall spacing (px)',              20, 800, 5, 550],
-    ['wfCover',     'Waterfall coverage',                  0, 1, 0.01, 0.27],
-    ['wfEdge',      'Waterfall edge softness',             0.005, 0.5, 0.005, 0.5],
-    ['wfStagger',   'Waterfalls start over (s)',           0, 60, 1, 0],
-    ['brightPow',   'Only bright drips (contrast)',        0.5, 8, 0.1, 0.5],
-    ['dripVar',     'Streakiness inside a waterfall',      0, 1, 0.01, 0.4],
+    ['wfSpacing',      'Waterfall spacing (px)',           20, 800, 5, 550],
+    ['wfCover',        'Waterfall coverage',               0, 1, 0.01, 0.27],
+    ['wfEdge',         'Waterfall edge softness',          0.005, 0.5, 0.005, 0.5],
+    ['wfStagger',      'Waterfalls start over (s)',        0, 60, 1, 0],
+    ['brightPow',      'Only bright drips (contrast)',     0.5, 8, 0.1, 0.5],
+    ['dripVar',        'Streakiness inside a waterfall',   0, 1, 0.01, 0.4],
     'Liquid',
-    ['gravity',     'Gravity (px/s²)',                     0, 1000, 5, 605],
-    ['maxSpeed',    'Top speed (px/s)',                    10, 400, 5, 115],
-    ['drag',        'Thickness (dim paint stops)',         0, 10, 0.1, 8.8],
-    ['wobble',      'Sideways wobble',                     0, 1, 0.01, 0.05],
-    ['smooth',      'Smoothness (0 = pixel jumps)',        0, 1, 0.01, 1],
-    ['gloss',       'Wet shine',                           0, 2, 0.01, 0.21],
-    ['bump',        'Surface bumpiness',                   0, 30, 0.5, 0],
-    ['refract',     'Wet refraction (px)',                 0, 10, 0.1, 0],
-    'The colour screen behind',
-    ['bhSpeed',     'Hue shift speed (cycles/s)',          0, 0.5, 0.005, 0.005],
-    ['bhSpread',    'Hues across the screen',              0, 3, 0.01, 0.14],
-    ['bhSat',       'Saturation',                          0, 1, 0.01, 0.54],
-    ['bhBright',    'Brightness',                          0.1, 1, 0.01, 1],
+    ['gravity',        'Gravity (px/s²)',                  0, 1000, 5, 605],
+    ['maxSpeed',       'Top speed (px/s)',                 10, 400, 5, 115],
+    ['drag',           'Thickness (dim paint stops)',      0, 10, 0.1, 8.8],
+    ['wobble',         'Sideways wobble',                  0, 1, 0.01, 0.05],
+    ['smooth',         'Smoothness (0 = pixel jumps)',     0, 1, 0.01, 1],
+    ['gloss',          'Wet shine',                        0, 2, 0.01, 0.21],
+    ['bump',           'Surface bumpiness',                0, 30, 0.5, 0],
+    ['refract',        'Wet refraction (px)',              0, 10, 0.1, 0],
     'Colour of the whole melt',
-    ['hue',         'Hue waves',                           0, 1, 0.01, 0.17],
-    ['hueSpeed',    'Hue wave speed',                      0, 3, 0.01, 0.49],
-    ['hueScale',    'Hue waves across screen',             0.2, 8, 0.1, 0.5],
-    ['blow',        'Highlight blow-out',                  0, 2, 0.01, 0],
-    ['chroma',      'Colour fringe (px)',                  0, 8, 0.1, 5],
+    ['hue',            'Hue waves',                        0, 1, 0.01, 0],
+    ['hueSpeed',       'Hue wave speed',                   0, 3, 0.01, 0.49],
+    ['hueScale',       'Hue waves across screen',          0.2, 8, 0.1, 0.2],
+    ['blow',           'Highlight blow-out',               0, 2, 0.01, 0],
+    ['chroma',         'Colour fringe (px)',               0, 8, 0.1, 0],
   ],
 };
 const isParam = p => Array.isArray(p);
 const DEFAULTS = Object.fromEntries(Object.entries(PARAMS).map(([m, list]) =>
   [m, Object.fromEntries(list.filter(isParam).map(p => [p[0], p[5]]))]));
-const STORE = 'melt-screensaver-tuning-v1';
-let S;
-try { S = JSON.parse(localStorage.getItem(STORE)); } catch (e) { S = null; }
-S = { melt: { ...DEFAULTS.melt, ...(S && S.melt) } };
+const STORE = 'melt-screensaver-tuning-v6';
+const readStore = k => { try { const v = JSON.parse(localStorage.getItem(k)); return v && v.melt ? v.melt : null; } catch (e) { return null; } };
+let S = { melt: { ...DEFAULTS.melt, ...readStore(STORE) } };
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} showJSON(); };
 const showJSON = () => { $('#out').value = JSON.stringify(S, null, 1); };
 
@@ -177,32 +201,19 @@ float vnoise(float x, uint seed) {
 `;
 
 // One melt step.
-//   State A: rgb = paint colour, alpha = 1 - speed (so an opaque screenshot starts still).
-//   State B: r = 1 where the paint came from the colour screen behind (it always flows).
-// Behind the screenshot is a rainbow screen whose hues shift smoothly. Where moving paint tears
-// away from slower paint above it (or from the top edge), the colour behind shows through and is
-// picked up and pulled down with the flow, so each stream carries the history of the hue at the
-// spot where it tore open. Row 0 is the bottom.
+//   State A: rgb = premultiplied desktop paint colour (0 where fallen away), alpha = 1 - speed.
+//   State B: r = 1 where the desktop has fallen away to reveal the live static and suncatcher backdrop.
+// Row 0 is the bottom.
 const MELT_STEP = COMMON + `
 uniform sampler2D uState, uExtra;
 uniform vec2 uRes;
 uniform float uFrame, uDt, uTime, uDelay, uBuildUp, uSeed;
 uniform float uWfSpacing, uWfCover, uWfEdge, uWfStagger, uBrightPow, uDripVar;
 uniform float uGravity, uMaxSpeed, uDrag, uWobble, uSmooth;
-uniform float uBhSpeed, uBhSpread, uBhSat, uBhBright;
 layout(location = 0) out vec4 oState;
 layout(location = 1) out vec4 oExtra;
 
 float speedAt(ivec2 q, ivec2 R) { return 1.0 - texelFetch(uState, clamp(q, ivec2(0), R - 1), 0).a; }
-
-// The colour screen behind: a smooth, fully saturated rainbow drifting across the screen and in time
-vec3 behind(vec2 uv, float t) {
-  float h = t * uBhSpeed + (uv.x * 0.6 + (1.0 - uv.y) * 0.4) * uBhSpread
-          + 0.06 * sin(6.2831853 * (uv.y * 1.3 - uv.x * 0.7) + t * 0.3);
-  vec3 c = clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-  c = c * c * (3.0 - 2.0 * c);              // round off the corners so the hues blend smoothly
-  return mix(vec3(luma(c)), c, uBhSat) * uBhBright;
-}
 
 void main() {
   ivec2 R = ivec2(uRes);
@@ -231,21 +242,21 @@ void main() {
   vec2 src = gl_FragCoord.xy + vec2(-vx, vy) * uDt;
   vec4 smoothC = texture(uState, src / uRes);
   vec2 jitter = vec2(rnd(uint(p.y) + 977u, frame * 2u + 1u), rnd(uint(p.x), frame * 2u + sd));
-  vec4 crisp = texelFetch(uState, clamp(ivec2(floor(src - 0.5 + jitter)), ivec2(0), R - 1), 0);
+  ivec2 cp = clamp(ivec2(floor(src - 0.5 + jitter)), ivec2(0), R - 1);
+  vec4 crisp = texelFetch(uState, cp, 0);
   vec3 c = mix(crisp.rgb, smoothC.rgb, uSmooth);
   float sp = 1.0 - smoothC.a;
-  float hole = texture(uExtra, src / uRes).r;
+  float hole = mix(texelFetch(uExtra, cp, 0).r, texture(uExtra, src / uRes).r, uSmooth);
 
   // Tearing: this spot's paint is moving, but the paint it would pull down is much slower (or
-  // past the top edge). Instead of stretching the slow paint, a gap opens: the colour screen
-  // behind shows through here and the flow picks it up.
+  // past the top edge). The screen tears open and falls away to reveal the live backdrop behind.
   float own = speedAt(p, R);
   if (own > 0.05) {
     ivec2 sq = clamp(ivec2(floor(src)), ivec2(0), R - 1);
     bool gap = src.y >= uRes.y || p.y >= R.y - 1
             || speedAt(sq, R) < 0.3 * own || speedAt(p + ivec2(0, 1), R) < 0.3 * own;
     if (gap) {
-      c = behind(gl_FragCoord.xy / uRes, uTime);
+      c = vec3(0.0);
       hole = 1.0;
       sp = max(sp, own);
     } else if (sq.y >= R.y - 1 || speedAt(sq + ivec2(0, 1), R) < 0.3 * own) {
@@ -256,10 +267,11 @@ void main() {
     }
   }
 
-  // Gravity pulls bright paint, and everything pulled from behind, inside waterfalls;
+  // Gravity pulls bright paint, and regions that have already torn open, inside waterfalls;
   // dim paint thickens and stops.
   float colVar = mix(1.0, rnd(uint(p.x), 37u + sd), uDripVar);
-  float gate = wf * colVar * max(pow(luma(c), uBrightPow), hole) * lr;
+  float paintLuma = hole < 0.99 ? luma(c / max(1.0 - hole, 0.01)) : 0.0;
+  float gate = wf * colVar * max(pow(paintLuma, uBrightPow), hole) * lr;
   sp += uGravity / uMaxSpeed * gate * uDt;
   sp -= uDrag * uDt * sp * (1.0 - gate);
   sp = clamp(sp, 0.0, 1.0);
@@ -271,11 +283,15 @@ void main() {
   oExtra = vec4(hole, 0.0, 0.0, 1.0);
 }`;
 
-// Shows the melt: wet shine and refraction on moving paint, colour fringe, hue waves, blow-out.
+// Shows the falling desktop over the live background static & crystal suncatcher reflections.
 const MELT_SHOW = COMMON + `
-uniform sampler2D uState;
+uniform sampler2D uState, uExtra;
 uniform vec2 uCanvas, uImg;
 uniform float uT, uRamp, uHue, uHueSpeed, uHueScale, uBlow, uChroma, uGloss, uBump, uRefract;
+uniform float uBhSpeed, uBhSpread, uBhSat, uBhBright, uBackdropOnly;
+uniform float uTvStatic, uTvPixel, uTvSpeed;
+uniform float uStTone, uStContrast, uStGrain, uStCrackle, uStCrackleSharp, uStSparkle, uStSparkleSpeed;
+uniform float uSunDensity, uSunStrength, uSunSize, uSunSoft, uSunElong, uSunStar, uSunStarSize, uSunDrift, uSunWhite;
 out vec4 o;
 vec3 hueRotate(vec3 c, float a) {
   const mat3 toYIQ = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312);
@@ -285,25 +301,216 @@ vec3 hueRotate(vec3 c, float a) {
   y.yz = mat2(cs, sn, -sn, cs) * y.yz;
   return toRGB * y;
 }
-vec3 px(vec2 ip) { return texelFetch(uState, clamp(ivec2(ip), ivec2(0), ivec2(uImg) - 1), 0).rgb; }
+vec3 spectrum(float h) {
+  vec3 c = clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+  c = c * c * (3.0 - 2.0 * c);
+  return mix(vec3(luma(c)), c, uBhSat) * uBhBright;
+}
+vec3 prismLight(float h) {
+  // High-key sunlit optical prism color, adjustable between jewel-vivid and airy white glow
+  vec3 c = spectrum(h);
+  float lift = clamp(0.55 - luma(c), 0.0, 0.55) * 0.55;
+  c = clamp(c + lift, 0.0, 1.0);
+  float wMix = clamp(uSunWhite * 0.72, 0.0, 0.85);
+  return mix(c, vec3(1.0), wMix) * uBhBright;
+}
+float hash2(ivec2 cell, uint seed) {
+  uint n = pcg(uint(cell.x) * 374761393u ^ pcg(uint(cell.y) * 668265263u ^ seed));
+  return float(n) * (1.0 / 4294967296.0);
+}
+// 3x3 crystal suncatcher reflections: elongated diamond rainbow prism beams with white-hot focal stars
+void suncatcherPrisms(vec2 p, float t, float baseCells, uint seed, float baseLen, float baseWid, float hueDrift,
+                      out vec3 outRgb, out float outW, out float outStar) {
+  outRgb = vec3(0.0);
+  outW = 0.0;
+  outStar = 0.0;
+  if (uSunDensity <= 0.001 || (uSunStrength <= 0.001 && uSunStar <= 0.001)) return;
+  // Scale cells inversely with sqrt(size) and stretch so beams never clip at 3x3 cell edges
+  float sz = max(uSunSize, 0.15);
+  float el = max(uSunElong, 0.4);
+  float lenRaw = baseLen * sqrt(sz) * sqrt(el);
+  float widRaw = baseWid * sqrt(sz) / sqrt(el);
+  float fit = max(1.0, max(lenRaw, widRaw) / 0.82);
+  float cells = baseCells / (sqrt(sz) * fit);
+  float lenS = lenRaw / fit;
+  float widS = widRaw / fit;
+  float softK = 3.0 / max(uSunSoft, 0.2);
+  float starK = 1.0 / max(uSunStarSize, 0.2);
+  float keepThresh = 1.0 - clamp(uSunDensity, 0.0, 1.0);
+  float td = t * uSunDrift;
+  float maxR = max(0.85, (lenS + widS) * (lenS + widS) * 2.2);
+
+  vec2 g = p * cells;
+  ivec2 c0 = ivec2(floor(g));
+  vec2 f0 = g - vec2(c0);
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      ivec2 cell = c0 + ivec2(dx, dy);
+      uint hA = pcg(uint(cell.x) * 374761393u ^ pcg(uint(cell.y) * 668265263u ^ seed));
+      float exists = float(hA & 0xffffu) * (1.0 / 65536.0);
+      if (exists <= keepThresh) continue;
+      uint hB = pcg(hA ^ 0x9e3779b9u);
+      uint hC = pcg(hB ^ 0x85ebca6bu);
+      float ox = float(dx) + 0.15 + 0.70 * (float(hA >> 16u) * (1.0 / 65536.0));
+      float oy = float(dy) + 0.15 + 0.70 * (float(hB & 0xffffu) * (1.0 / 65536.0));
+      float ph = float(hB >> 16u) * (1.0 / 65536.0);
+      float freq = 0.11 + 0.19 * (float(hC & 0xffffu) * (1.0 / 65536.0));
+      float angJ = float(hC >> 16u) * (1.0 / 65536.0) - 0.5;
+      float sw = fract(td * 0.048 + ph) * 6.2831853;
+      ox += 0.08 * sin(sw);
+      oy += 0.08 * cos(sw * 0.85);
+      vec2 d = f0 - vec2(ox, oy);
+      float dCore = dot(d, d);
+      if (dCore > maxR) continue;
+
+      float ang = 0.52 + angJ * 0.95 + 0.14 * sin(fract(td * 0.032 + ph) * 6.2831853);
+      float ca = cos(ang), sa = sin(ang);
+      vec2 l = vec2(d.x * ca + d.y * sa, -d.x * sa + d.y * ca);
+      float phase = fract(td * freq + ph) * 6.2831853;
+      float pulse = pow(max(0.0, 0.5 + 0.5 * sin(phase)), 3.2);
+      if (pulse < 0.002) continue;
+
+      float ex = l.x / max(lenS, 0.02);
+      float ey = l.y / max(widS, 0.02);
+      float dFacet = pow(abs(ex) + 1e-4, 2.2) + pow(abs(ey) + 1e-4, 1.8);
+      float beam = exp(-dFacet * softK) * pulse;
+      if (beam > 0.002) {
+        float hPrism = 0.55 + ex * 0.55 + hueDrift + 0.15 * ph;
+        float wingSat = clamp((0.55 - 0.35 * uSunWhite) + 0.45 * abs(ex), 0.15, 1.0);
+        vec3 cPrism = mix(vec3(1.0), prismLight(hPrism), wingSat);
+        outRgb += cPrism * beam;
+        outW += beam;
+      }
+      if (uSunStar > 0.001) {
+        float dS = dCore * starK * starK;
+        float pinpoint = exp(-dS * 480.0);
+        float rays = (exp(-abs(l.x) * 110.0 * starK - abs(l.y) * 14.0 * starK)
+                    + exp(-abs(l.y) * 110.0 * starK - abs(l.x) * 14.0 * starK))
+                   * 0.65 * exp(-dS * 38.0);
+        outStar += clamp(pinpoint + rays, 0.0, 1.0) * pow(pulse, 1.5);
+      }
+    }
+  }
+}
+// Background static + sunlit crystal suncatcher rainbow light reflections
+vec3 behind(vec2 uv, float t) {
+  float aspect = uImg.x / max(uImg.y, 1.0);
+  vec2 ap = vec2(uv.x * aspect, uv.y);
+
+  // Resolution-independent static grain grids (fine snow + medium frost flakes)
+  ivec2 g1 = ivec2(floor(ap * uStGrain));
+  ivec2 g2 = ivec2(floor(ap * (uStGrain * 0.5)));
+
+  // Living static crackle (adjustable rate + soft crossfade vs crisp snap)
+  uint s0 = 0u, s1 = 0u;
+  float bf = 0.0;
+  if (uStCrackle > 0.001) {
+    float tf = mod(t * uStCrackle, 65536.0);
+    s0 = uint(floor(tf));
+    s1 = (s0 + 1u) & 0xffffu;
+    float edge = clamp(uStCrackleSharp, 0.0, 1.0) * 0.48;
+    bf = smoothstep(edge, 1.0 - edge, fract(tf));
+  }
+  float snowFine = mix(hash2(g1, 11u + s0 * 17u), hash2(g1, 11u + s1 * 17u), bf);
+  float snowMed  = mix(hash2(g2, 23u + s0 * 31u), hash2(g2, 23u + s1 * 31u), bf);
+
+  // Sweeping light shimmer waves and drifting hue field
+  float w1 = 0.5 + 0.5 * sin(uv.x * 4.2 + uv.y * 2.9 - mod(t * 0.55, 6.2831853)
+           + 0.7 * sin(uv.y * 3.4 - uv.x * 2.1 + mod(t * 0.28, 6.2831853)));
+  float w2 = 0.5 + 0.5 * cos(uv.x * 3.0 - uv.y * 4.5 + mod(t * 0.42, 6.2831853)
+           + 0.6 * cos(uv.x * 2.7 + uv.y * 2.3 - mod(t * 0.22, 6.2831853)));
+  float shimmer = clamp(0.35 + 0.85 * w1 * w2, 0.0, 1.15);
+  float hueField = fract(t * uBhSpeed) + (uv.x * 0.55 + uv.y * 0.35) * uBhSpread
+                 + 0.12 * sin(uv.x * 3.0 - uv.y * 2.5 + mod(t * 0.35, 6.2831853));
+
+  // Static snow base (tone + grain contrast) + independent tiny-pixel analog TV static around the final grey
+  float baseGrey = (uStTone + uStContrast * (0.65 * snowFine + 0.35 * snowMed)) * (0.95 + 0.05 * w1) * uBhBright;
+  float tvNoise = 0.5;
+  if (uTvStatic > 0.001) {
+    float pxStep = max(1.0, floor(uTvPixel + 0.5));
+    ivec2 tvCell = ivec2(floor((uv * uCanvas) / pxStep));
+    uint tvFrame = 0u;
+    if (uTvSpeed > 0.001) {
+      tvFrame = uint(floor(mod(t * uTvSpeed, 65536.0)));
+    }
+    tvNoise = hash2(tvCell, 313u + tvFrame * 7919u);
+    baseGrey = clamp(baseGrey + (tvNoise - 0.5) * uTvStatic, 0.0, 1.0);
+  }
+  vec3 col = vec3(baseGrey * 0.988, baseGrey * 0.994, baseGrey);
+
+  // Fine sparkling snow flecks (bright sunlit rainbow-white glints)
+  if (uStSparkle > 0.001) {
+    float n1 = hash2(g1, 41u);
+    float n2 = hash2(g2, 59u);
+    float ph1 = hash2(g1, 73u);
+    float ph2 = hash2(g2, 89u);
+    float hj1 = hash2(g1, 107u);
+    float ts = t * uStSparkleSpeed;
+    float p1 = fract(ts * (0.14 + 0.22 * n1) + ph1) * 6.2831853;
+    float p2 = fract(ts * (0.10 + 0.18 * n2) + ph2) * 6.2831853;
+    float sp1 = pow(max(0.0, 0.5 + 0.5 * sin(p1)), 13.0) * step(0.62, n1);
+    float sp2 = pow(max(0.0, 0.5 + 0.5 * sin(p2)), 11.0) * step(0.70, n2);
+    vec3 rb1 = prismLight(hueField + 0.18 * (hj1 - 0.5));
+    float sAmt = uStSparkle / 0.65;
+    float m1 = clamp(sp1 * (0.45 + 0.80 * shimmer) * sAmt, 0.0, 0.95);
+    float m2 = clamp(sp2 * (0.40 + 0.75 * shimmer) * sAmt, 0.0, 0.90);
+    col = mix(col, rb1, m1 * 0.52) + m1 * 0.18;
+    col = mix(col, rb1, m2 * 0.48) + m2 * 0.22;
+  }
+
+  // Projected crystal suncatcher rainbow light reflections (two scales)
+  vec3 rgbM, rgbS;
+  float wM, wS, starM, starS;
+  float drift = fract(t * uBhSpeed * 0.85);
+  suncatcherPrisms(ap, t, 6.2, 101u, 0.58, 0.18, drift, rgbM, wM, starM);
+  suncatcherPrisms(ap + vec2(0.37, 0.23), t, 13.5, 209u, 0.52, 0.18, drift + 0.30, rgbS, wS, starS);
+
+  float wSum = wM * 0.85 + wS * 0.75;
+  if (wSum > 0.001 && uSunStrength > 0.001) {
+    float wTot = clamp(wSum, 0.0, 1.0);
+    vec3 prismAvg = (rgbM * 0.85 + rgbS * 0.75) / max(wSum, 1e-4);
+    float fineMod = uTvStatic > 0.001 ? (0.95 + 0.10 * tvNoise) : (0.94 + 0.10 * snowFine);
+    vec3 beamCol = clamp(prismAvg * fineMod + 0.08 * (0.5 + uSunWhite), 0.0, 1.0);
+    float str = clamp(wTot * uSunStrength, 0.0, 1.0);
+    col = mix(col, beamCol, str) + wTot * uSunStrength * (0.06 + 0.12 * uSunWhite);
+  }
+
+  // Crisp pure-white diamond focal stars at the heart of each crystal reflection
+  col += clamp(starM * 0.95 + starS * 0.90, 0.0, 1.0) * uSunStar;
+  return clamp(col, 0.0, 1.0);
+}
+vec3 px(vec2 ip) {
+  vec2 uv = clamp(ip / uImg, vec2(0.0), vec2(1.0));
+  float hole = texture(uExtra, uv).r;
+  if (hole >= 0.998) return behind(uv, uT);
+  vec3 m = texture(uState, uv).rgb;
+  if (hole > 0.002) m += hole * behind(uv, uT);
+  return m;
+}
 void main() {
   float s = min(uCanvas.x / uImg.x, uCanvas.y / uImg.y);
   vec2 size = uImg * s, off = (uCanvas - size) * 0.5;
   vec2 uv = (gl_FragCoord.xy - off) / size;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  if (uBackdropOnly > 0.5) { o = vec4(behind(uv, uT), 1.0); return; }
 
   // Moving paint is wet: bumpy surface from brightness edges, with shine and refraction
   vec2 t = 1.0 / uImg;
-  float wet = smoothstep(0.0, 0.1, 1.0 - texture(uState, uv).a);
+  float hole = texture(uExtra, uv).r;
+  float wet = smoothstep(0.0, 0.1, 1.0 - texture(uState, uv).a) * (1.0 - hole);
   float lx = luma(texture(uState, uv + vec2(t.x, 0.0)).rgb) - luma(texture(uState, uv - vec2(t.x, 0.0)).rgb);
   float ly = luma(texture(uState, uv + vec2(0.0, t.y)).rgb) - luma(texture(uState, uv - vec2(0.0, t.y)).rgb);
   vec3 nrm = normalize(vec3(-lx * uBump, -ly * uBump, 1.0));
   vec2 ip = uv * uImg + nrm.xy * uRefract * wet * 4.0;
 
   float dx = uChroma * uRamp;
-  vec3 c = vec3(px(ip + vec2(dx, 0.0)).r, px(ip).g, px(ip - vec2(dx, 0.0)).b);
-  float w = 0.5 + 0.5 * sin((uv.y + uv.x * 0.4) * uHueScale * 6.2831853 + uT * uHueSpeed);
-  c = hueRotate(c, uHue * uRamp * w * w * 3.14159);
+  vec3 c = dx > 0.0
+    ? vec3(px(ip + vec2(dx, 0.0)).r, px(ip).g, px(ip - vec2(dx, 0.0)).b)
+    : px(ip);
+  if (uHue != 0.0) {
+    float w = 0.5 + 0.5 * sin((uv.y + uv.x * 0.4) * uHueScale * 6.2831853 + uT * uHueSpeed);
+    c = hueRotate(c, uHue * uRamp * w * w * 3.14159);
+  }
   c *= 1.0 + uBlow * uRamp * 0.6;
   float peak = max(c.r, max(c.g, c.b));
   c = mix(c, vec3(1.0, 0.95, 0.88), smoothstep(0.8, 1.3, peak) * min(1.0, uBlow * uRamp));
@@ -406,17 +613,26 @@ function meltStep(dt) {
     uSeed: melt.seed, uWfSpacing: s.wfSpacing, uWfCover: s.wfCover, uWfEdge: s.wfEdge, uWfStagger: s.wfStagger,
     uBrightPow: s.brightPow, uDripVar: s.dripVar, uGravity: s.gravity, uMaxSpeed: s.maxSpeed, uDrag: s.drag,
     uWobble: s.wobble, uSmooth: s.smooth,
-    uBhSpeed: s.bhSpeed, uBhSpread: s.bhSpread, uBhSat: s.bhSat, uBhBright: s.bhBright,
   }, [['uState', melt.tex[melt.cur]], ['uExtra', melt.ext[melt.cur]]]);
   melt.cur = dst;
 }
+let backdropOnly = false;
 function meltShow() {
   const s = S.melt;
   run(P.meltShow, null, canvas.width, canvas.height, {
     uCanvas: [canvas.width, canvas.height], uImg: [melt.w, melt.h], uT: melt.t, uRamp: meltRamp(),
     uHue: s.hue, uHueSpeed: s.hueSpeed, uHueScale: s.hueScale, uBlow: s.blow, uChroma: s.chroma,
     uGloss: s.gloss, uBump: s.bump, uRefract: s.refract,
-  }, [['uState', melt.tex[melt.cur]]]);
+    uBhSpeed: s.bhSpeed, uBhSpread: s.bhSpread, uBhSat: s.bhSat, uBhBright: s.bhBright,
+    uBackdropOnly: backdropOnly ? 1 : 0,
+    uTvStatic: s.tvStatic, uTvPixel: s.tvPixel, uTvSpeed: s.tvSpeed,
+    uStTone: s.stTone, uStContrast: s.stContrast, uStGrain: s.stGrain,
+    uStCrackle: s.stCrackle, uStCrackleSharp: s.stCrackleSharp,
+    uStSparkle: s.stSparkle, uStSparkleSpeed: s.stSparkleSpeed,
+    uSunDensity: s.sunDensity, uSunStrength: s.sunStrength, uSunSize: s.sunSize,
+    uSunSoft: s.sunSoft, uSunElong: s.sunElong, uSunStar: s.sunStar,
+    uSunStarSize: s.sunStarSize, uSunDrift: s.sunDrift, uSunWhite: s.sunWhite,
+  }, [['uState', melt.tex[melt.cur]], ['uExtra', melt.ext[melt.cur]]]);
 }
 
 // ---------- UI ----------
@@ -434,7 +650,7 @@ function buildSliders() {
     const [key, label, min, max, step] = p;
     const d = document.createElement('div');
     d.className = 's';
-    d.innerHTML = `<label><span>${label}</span><span></span></label><input type="range" min="${min}" max="${max}" step="${step}">`;
+    d.innerHTML = `<label><span>${label}</span><span></span></label><input id="s-${key}" name="${key}" autocomplete="off" type="range" min="${min}" max="${max}" step="${step}">`;
     const input = d.querySelector('input'), val = d.querySelector('label span:last-child');
     input.value = S[tab][key];
     val.textContent = S[tab][key];
@@ -451,6 +667,11 @@ function setTab() {
   buildSliders();
   meltLoad();
 }
+const toggleBackdrop = () => {
+  backdropOnly = !backdropOnly;
+  $('#backdrop').classList.toggle('on', backdropOnly);
+};
+$('#backdrop').onclick = toggleBackdrop;
 $('#restart').onclick = () => meltLoad();
 $('#defaults').onclick = () => {
   S[tab] = { ...DEFAULTS[tab] };
@@ -478,6 +699,7 @@ addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.file
 addEventListener('keydown', e => {
   if (e.key === 'h' || e.key === 'H') $('#panel').classList.toggle('hidden');
   if (e.key === 'r' || e.key === 'R') meltLoad();
+  if (e.key === 'b' || e.key === 'B') toggleBackdrop();
 });
 
 // ---------- main loop ----------
@@ -505,6 +727,7 @@ melt.source = fakeDesktop();
 resize();
 showJSON();
 setTab();
+addEventListener('pageshow', () => { buildSliders(); showJSON(); });
 requestAnimationFrame(tick);
 </script>
 </body>

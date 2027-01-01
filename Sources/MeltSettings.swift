@@ -26,11 +26,36 @@ struct MeltSettings {
     var wobble: Float = 0.05
     var smooth: Float = 1
 
-    // The colour screen behind
-    var bhSpeed: Float = 0.005
-    var bhSpread: Float = 0.14
-    var bhSat: Float = 0.54
-    var bhBright: Float = 1
+    // Tiny-pixel TV static (independent of grain sparkles)
+    var tvStatic: Float = 0.24
+    var tvPixel: Float = 3
+    var tvSpeed: Float = 22
+
+    // Background static & sparkling frost grains
+    var stTone: Float = 1
+    var stContrast: Float = 0
+    var stGrain: Float = 340
+    var stCrackle: Float = 20
+    var stCrackleSharp: Float = 1
+    var stSparkle: Float = 0.78
+    var stSparkleSpeed: Float = 0.25
+
+    // Sunlit crystal suncatcher reflections
+    var sunDensity: Float = 0.72
+    var sunStrength: Float = 1.1
+    var sunSize: Float = 0.55
+    var sunSoft: Float = 1.75
+    var sunElong: Float = 0.8
+    var sunStar: Float = 0.45
+    var sunStarSize: Float = 0.8
+    var sunDrift: Float = 0.75
+    var sunWhite: Float = 0.3
+
+    // The rainbow colours behind (live static + suncatcher reflections revealed as the screen falls away)
+    var bhSpeed: Float = 0.245
+    var bhSpread: Float = 1.57
+    var bhSat: Float = 1
+    var bhBright: Float = 0.73
     // Picked colours for it: 1...8, walked in a loop, as values of the colour space the melt is
     // drawn in, and shown as they are. nil = its own rainbow, softened by bhSat.
     var behind: [SIMD4<Float>]? = nil
@@ -46,11 +71,11 @@ struct MeltSettings {
         }
     }
 
-    // Colour of the whole melt
-    var hue: Float = 0.17
+    // Colour of the whole melt (0 = screenshot keeps its exact live-screen colours)
+    var hue: Float = 0
     var hueSpeed: Float = 0.49
-    var hueScale: Float = 0.5
-    var chroma: Float = 5
+    var hueScale: Float = 0.2
+    var chroma: Float = 0
 
     // Performance
     var fps: Double = 30            // frames per second while melting
