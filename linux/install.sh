@@ -66,18 +66,23 @@ EOF
 }
 
 stop_daemon() {
-    local pid_file="${RUNTIME_DIR}/moiredesk-daemon.pid"
-    if [[ -f "${pid_file}" ]]; then
-        local pid
-        pid="$(cat "${pid_file}" 2>/dev/null || true)"
-        if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
-            kill -TERM "${pid}" 2>/dev/null || true
-            for _ in $(seq 1 20); do
-                kill -0 "${pid}" 2>/dev/null || break
-                sleep 0.1
-            done
-        fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user stop moiredesk.service moiredesk-live.service >/dev/null 2>&1 || true
     fi
+    local pid_file
+    for pid_file in "${RUNTIME_DIR}/moiredesk-daemon.pid" "/tmp/moiredesk-daemon.pid"; do
+        if [[ -f "${pid_file}" ]]; then
+            local pid
+            pid="$(cat "${pid_file}" 2>/dev/null || true)"
+            if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
+                kill -TERM "${pid}" 2>/dev/null || true
+                for _ in $(seq 1 20); do
+                    kill -0 "${pid}" 2>/dev/null || break
+                    sleep 0.1
+                done
+            fi
+        fi
+    done
 }
 
 check_system_deps() {
@@ -196,9 +201,23 @@ do_install() {
     if [[ "${START_APP}" == "1" ]]; then
         stop_daemon
         if [[ -n "${DISPLAY:-}" ]]; then
-            nohup "${BIN_DESK}" >/tmp/moiredesk.log 2>&1 </dev/null &
-            sleep 1
-            echo "Started MoireDesk (log: /tmp/moiredesk.log)."
+            local xauth="${XAUTHORITY:-${HOME}/.Xauthority}"
+            local dbus_addr="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${RUNTIME_DIR}/bus}"
+            if command -v systemd-run >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+                systemd-run --user --unit=moiredesk --collect --quiet \
+                    --setenv="DISPLAY=${DISPLAY}" \
+                    --setenv="XAUTHORITY=${xauth}" \
+                    --setenv="XDG_RUNTIME_DIR=${RUNTIME_DIR}" \
+                    --setenv="DBUS_SESSION_BUS_ADDRESS=${dbus_addr}" \
+                    --setenv="XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-}" \
+                    "${BIN_DESK}"
+                sleep 1.5
+                echo "Started MoireDesk via systemd user service (moiredesk.service)."
+            else
+                nohup "${BIN_DESK}" >/tmp/moiredesk.log 2>&1 </dev/null &
+                sleep 1
+                echo "Started MoireDesk (log: /tmp/moiredesk.log)."
+            fi
         else
             echo "DISPLAY is not set — skipping live launch. Start with: ${BIN_DESK}"
         fi
