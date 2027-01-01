@@ -121,6 +121,11 @@ class MeltScreensaverApp:
         self.areas: list[Gtk.GLArea] = []
         self._last_step_t: float | None = None
         self._first_frame_drawn = False
+        self._rendered_areas: set[int] = set()
+        self._revealed = False
+        self._prev_keymap: bytes | None = None
+        self._prev_buttons: int | None = None
+        self._grab_retries = 0
         self._bridge: X11DesktopBridge | None = None
         try:
             self._bridge = X11DesktopBridge()
@@ -131,27 +136,34 @@ class MeltScreensaverApp:
         n_mon = 1 if windowed else max(1, display.get_n_monitors())
 
         # Step 1: Capture every display BEFORE creating/showing any Melt window
-        captures: list[tuple[np.ndarray, int, int]] = []
+        captures: list[tuple[np.ndarray, Gdk.Rectangle | None, int, int]] = []
         for i in range(n_mon):
             if use_demo:
                 w, h = win_size if windowed else (1920, 1080)
-                captures.append((_synthetic_desktop(w, h), i, 1))
+                captures.append((_synthetic_desktop(w, h), None, i, 1))
             else:
-                rgba, _geo, scale = capture_monitor_rgba_bottom_up(display, i)
-                captures.append((rgba, i, scale))
+                rgba, geo, scale = capture_monitor_rgba_bottom_up(display, i)
+                captures.append((rgba, geo, i, scale))
 
-        # Step 2: Create one window per monitor with its own MeltRenderer
+        # Step 2: Create one window per monitor with its own MeltRenderer.
+        # Fullscreen uses Gtk.WindowType.POPUP (X11 override-redirect), matching
+        # cinnamon-screensaver's Stage, so Muffin never plays open/scale/close
+        # animations. Opacity stays 0 until frame 0 finishes rendering so there
+        # is zero black/grey flash before the pixel-exact desktop appears.
         base_seed = seed if seed is not None else random.randint(0, 90000)
-        for idx, (rgba, mon_i, scale) in enumerate(captures):
+        for idx, (rgba, geo, mon_i, scale) in enumerate(captures):
             # Simulation runs at 1 px per logical point (half res on 2x HiDPI, 1:1 on 1080p)
             renderer = MeltRenderer(rgba, settings, sim_scale=float(scale), seed=base_seed + idx * 137)
-            win = Gtk.Window(title="MoireDesk — Melt")
+            win_type = Gtk.WindowType.TOPLEVEL if windowed else Gtk.WindowType.POPUP
+            win = Gtk.Window(type=win_type)
+            win.set_title("MoireDesk — Melt")
+            win.set_app_paintable(True)
             area = Gtk.GLArea()
             area.set_required_version(3, 3)
             area.set_has_depth_buffer(False)
             area.set_has_stencil_buffer(False)
             area.connect("realize", self._on_realize, renderer)
-            area.connect("render", self._on_render, renderer)
+            area.connect("render", self._on_render, renderer, idx)
             win.add(area)
 
             mask = (
@@ -172,12 +184,16 @@ class MeltScreensaverApp:
                 win.set_default_size(*win_size)
                 win.set_position(Gtk.WindowPosition.CENTER)
             else:
+                if geo is None:
+                    geo = display.get_monitor(mon_i).get_geometry()
                 win.set_decorated(False)
                 win.set_skip_taskbar_hint(True)
                 win.set_skip_pager_hint(True)
                 win.set_keep_above(True)
-                win.stick()
-                win.fullscreen_on_monitor(display.get_default_screen(), mon_i)
+                win.set_default_size(geo.width, geo.height)
+                win.set_size_request(geo.width, geo.height)
+                win.move(geo.x, geo.y)
+                win.set_opacity(0.0)
 
             self.windows.append(win)
             self.renderers.append(renderer)
@@ -200,25 +216,39 @@ class MeltScreensaverApp:
             gdk_win = win.get_window()
             if gdk_win:
                 gdk_win.set_cursor(blank)
-                if self._bridge is not None:
-                    try:
-                        self._bridge.set_bypass_compositor(gdk_win.get_xid(), 1)
-                    except Exception:
-                        pass
+                gdk_win.raise_()
+        # Grab keyboard + pointer so keypresses/clicks don't leak to apps underneath.
+        # Retry briefly if another menu/widget just released a grab.
+        grab_ok = False
         try:
             seat = display.get_default_seat()
             gdk_win = self.windows[0].get_window()
             if gdk_win:
-                seat.grab(gdk_win, Gdk.SeatCapabilities.ALL, False, blank, None, None, None)
+                status = seat.grab(gdk_win, Gdk.SeatCapabilities.ALL, True, blank, None, None, None)
+                grab_ok = (status == Gdk.GrabStatus.SUCCESS)
         except Exception:
-            pass
-        if self.windows:
-            self.windows[0].present()
-        if self._bridge is not None:
+            grab_ok = False
+        if not grab_ok and self._grab_retries < 10:
+            self._grab_retries += 1
+            GLib.timeout_add(40, self._setup_fullscreen_extras, display)
+        if self._bridge is not None and self.motion_origin is None:
             try:
                 self.motion_origin = self._bridge.pointer_pos()
+                self._prev_keymap = bytes(self._bridge.dpy.query_keymap())
+                self._prev_buttons = int(self._bridge.root.query_pointer().mask) & 0x1F00
             except Exception:
                 pass
+        return GLib.SOURCE_REMOVE
+
+    def _reveal_windows(self) -> bool:
+        if self._revealed:
+            return GLib.SOURCE_REMOVE
+        self._revealed = True
+        for win in self.windows:
+            gdk_win = win.get_window()
+            if gdk_win:
+                gdk_win.raise_()
+            win.set_opacity(1.0)
         return GLib.SOURCE_REMOVE
 
     def _on_realize(self, area: Gtk.GLArea, renderer: MeltRenderer) -> None:
@@ -234,31 +264,54 @@ class MeltScreensaverApp:
             print(f"Melt shader/init error: {e}", file=sys.stderr)
             Gtk.main_quit()
 
-    def _on_render(self, area: Gtk.GLArea, _ctx, renderer: MeltRenderer) -> bool:
+    def _on_render(self, area: Gtk.GLArea, _ctx, renderer: MeltRenderer, idx: int) -> bool:
         scale = max(1, int(area.get_scale_factor()))
         w = max(1, int(area.get_allocated_width()) * scale)
         h = max(1, int(area.get_allocated_height()) * scale)
         renderer.draw(w, h)
+        if not self.windowed and not self._revealed:
+            self._rendered_areas.add(idx)
+            if len(self._rendered_areas) >= len(self.areas):
+                GLib.idle_add(self._reveal_windows)
         return True
 
     def _on_timer(self) -> bool:
         now = time.monotonic()
         elapsed = now - self.start_mono
 
-        # Poll global X11 pointer as an event-free fallback.
-        # Keep refreshing motion_origin during the initial grace window so slight hand
+        # Poll global X11 pointer, mouse buttons, and keyboard state as an event-free
+        # fallback (guarantees POPUP always exits on any input even if X11 refuses a grab).
+        # Keep refreshing baselines during the initial grace window so slight hand
         # deceleration after pushing into a hot corner or clicking a menu never causes
         # an immediate false dismissal right when the grace window ends.
         if not self.windowed and self._bridge is not None:
             try:
-                px, py = self._bridge.pointer_pos()
+                q = self._bridge.root.query_pointer()
+                px, py = int(q.root_x), int(q.root_y)
+                btns = int(q.mask) & 0x1F00
+                km = bytes(self._bridge.dpy.query_keymap())
                 if elapsed < self.grace_s or self.motion_origin is None:
                     self.motion_origin = (px, py)
-                elif math.hypot(px - self.motion_origin[0], py - self.motion_origin[1]) > MOTION_EXIT_PX:
-                    self._bail()
-                    return GLib.SOURCE_CONTINUE
+                    self._prev_buttons = btns
+                    self._prev_keymap = km
+                else:
+                    if math.hypot(px - self.motion_origin[0], py - self.motion_origin[1]) > MOTION_EXIT_PX:
+                        self._bail()
+                        return GLib.SOURCE_CONTINUE
+                    if self._prev_buttons is not None and (btns & ~self._prev_buttons):
+                        self._bail()
+                        return GLib.SOURCE_CONTINUE
+                    if self._prev_keymap is not None and any(a & ~b for a, b in zip(km, self._prev_keymap)):
+                        self._bail()
+                        return GLib.SOURCE_CONTINUE
+                    self._prev_buttons = btns
+                    self._prev_keymap = km
             except Exception:
                 pass
+
+        # Wait until frame 0 has been rendered and revealed at opacity 1.0 before stepping
+        if not self.windowed and not self._revealed:
+            return GLib.SOURCE_CONTINUE
 
         # Hold exact untouched frame 0 on first tick, then step at 30 fps (20 fps after restAfter)
         if not self._first_frame_drawn:
