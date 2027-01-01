@@ -1,6 +1,6 @@
 # MoireDesk
 
-A small menu-bar app for the Mac that is two things at once:
+A small menu-bar / system-tray app for **macOS** and **Linux (X11)** that is two things at once:
 
 - **an interactive wallpaper**: either a colour moiré across the whole desktop (which turns
   slowly everywhere and faster around the pointer), or **Boulder Opal** (fractured ironstone
@@ -70,6 +70,8 @@ falls away, a live shimmering static backdrop with sparkling rainbow suncatcher 
 
 ## Requirements
 
+### macOS
+
 - macOS 14 (Sonoma) or newer.
 - For the screensaver: Screen Recording permission (see [below](#screen-recording-permission)).
   The wallpaper needs no permission.
@@ -83,9 +85,34 @@ falls away, a live shimmering static backdrop with sparkling rainbow suncatcher 
 
   If you try one of these, an issue saying how it went is very welcome.
 
+### Linux (X11)
+
+- Linux running an **X11** desktop session (tested on Linux Mint 22.3 Cinnamon with an NVIDIA
+  GeForce RTX 3070) with an **OpenGL 3.3+** GPU driver.
+- Python 3.10+, GTK3 / PyGObject, `python-xlib`, `Pillow`, and `pycairo` (plus `gir1.2-xapp-1.0`
+  for a native Cinnamon tray icon). No Screen Recording permission prompt is needed on X11.
+- Full details and distro commands: [linux/README.md](linux/README.md).
+
 ## Install
 
-### Download
+### Linux (X11)
+
+Install the system packages (Debian / Ubuntu / Linux Mint example; see
+[linux/README.md](linux/README.md) for Fedora and Arch):
+
+```
+sudo apt install python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 python3-xlib python3-pil gir1.2-xapp-1.0
+git clone https://github.com/alyssa-adams/moiredesk.git
+cd moiredesk
+./linux/install.sh
+```
+
+This sets up a local `.venv` (`PyOpenGL`, `numpy`), installs `moiredesk` and `moiredesk-melt`
+into `~/.local/bin`, enables login autostart, wires Cinnamon's idle screensaver (when on
+Cinnamon), and starts MoireDesk with Boulder Opal and the bottom-left hot corner enabled. Run
+`./linux/install.sh uninstall` to remove it cleanly.
+
+### macOS: Download
 
 1. Download `MoireDesk.zip` from the [latest release](../../releases/latest) and double-click it.
 2. Move `MoireDesk.app` to your Applications folder.
@@ -96,7 +123,7 @@ falls away, a live shimmering static backdrop with sparkling rainbow suncatcher 
    3. Click **Open Anyway** and confirm.
 4. For the screensaver, give the permission in the next section.
 
-### Build it yourself
+### macOS: Build it yourself
 
 You need Apple's Command Line Tools (`xcode-select --install`), not Xcode.
 
@@ -445,7 +472,8 @@ Quit and reopen MoireDesk after changing one.
 | `tools/demo.swift`, `tools/make_demo.py` | render the wallpaper's README animation |
 | `tools/meltdemo.swift`, `tools/make_melt_gif.sh` | render the screensaver's README animation |
 | `docs/` | the README's pictures |
-| `build.sh` | build, install, uninstall, test, zip, and the animations' frames |
+| `linux/` | Linux (X11 / OpenGL 3.3 / GTK3) distribution, installer (`install.sh`), shaders, and Cinnamon integration (see [linux/README.md](linux/README.md)) |
+| `build.sh` | macOS build, install, uninstall, test, zip, and the animations' frames |
 
 ## License
 
