@@ -2,12 +2,14 @@
 
 A small menu-bar app for the Mac that is two things at once:
 
-- **an interactive wallpaper**: a colour moiré across the whole desktop, which turns slowly
-  everywhere and faster around the pointer;
+- **an interactive wallpaper**: either a colour moiré across the whole desktop (which turns
+  slowly everywhere and faster around the pointer), or **Boulder Opal** (fractured ironstone
+  rock with embedded crystal opal whose play-of-color shifts as your cursor moves the light
+  source);
 - **a screensaver that melts your screen**, starting from the live screen with no black and
   no jump.
 
-Both can be given your own colours.
+Both can be customised with your own colours or live sliders.
 
 ## The wallpaper
 
@@ -23,6 +25,24 @@ The colours turn slowly everywhere, and faster around the pointer while it moves
 desktop. The faster part fades out with distance, so there is no visible edge, and each spot
 keeps the extra turn the pointer gave it. The wallpaper sits behind your desktop icons and lets
 every click through.
+
+### Boulder Opal
+
+![Boulder Opal wallpaper: fractured golden-ochre ironstone with embedded crystal opal pools, fiery crack veins, and matrix pinfire sparks](docs/boulder-opal.png)
+
+*Rendered offscreen by MoireDesk's own Metal shaders.*
+
+Choose **Boulder Opal** in the menu bar for a polished fractured-ironstone slab filled with
+embedded crystal opal pools, fiery crack veins, and matrix pinfire flecks. The stone stays
+evenly lit and calm while moving your pointer shifts the light angle on the opal alone, rolling
+its Bragg-diffraction fire and parallax depth across the stone. Once the pointer stops moving,
+it pauses completely at 0% GPU.
+
+Open **Boulder Opal Settings…** in the menu bar to switch between four stone styles
+(*Lightning Ironstone*, *Breccia Blue-Emerald*, *Spiderweb Cobalt*, and *Ochre Fire Matrix*),
+tune every hover-light, fire, and stone slider live on your desktop, generate a new stone
+layout (**New Stone**), or **Copy / Paste JSON** presets shared with
+`playground/boulder-opal.html`.
 
 ## The screensaver
 
@@ -119,9 +139,12 @@ Recording…**, which opens that page of System Settings.
 
 A hexagon-grid icon appears in the menu bar. Its menu has:
 
-- **Colour**, **Black & White** or **Custom**: the wallpaper's colour scheme. The pattern and
-  the motion stay the same. Custom appears once you have picked colours.
+- **Colour**, **Black & White**, **Boulder Opal**, or **Custom**: the wallpaper's look.
+  Custom appears once you have picked moiré colours.
 - **Colours…**: opens the [Colours window](#your-own-colours).
+- **Boulder Opal Settings…**: opens the live sliders window for the four Boulder Opal stone
+  styles, opal-only hover light, fire/parallax optics, stone mix, **New Stone**, and
+  **Copy / Paste JSON**.
 - **Start Screensaver Now**
 - **Screensaver**: switches the screensaver on or off.
 - **Start When Idle**: after 1, 5, 10 or 30 minutes, after 1 hour, or never.
@@ -215,8 +238,16 @@ drives it, so a second chip isn't woken up.
 
 On the test Mac, one frame of the built-in Retina screen takes about 6–8 ms of GPU time on the
 Intel graphics (the GPU is about a fifth to a quarter busy at 30 frames per second) and about
-1–2 ms on the AMD. On battery, use **Pause**, or lower the frame rates (`spinFPS…` in
-`Sources/MoireSettings.swift`).
+1–2 ms on the AMD. On battery, use **Pause**, switch to **Boulder Opal**, or lower the frame
+rates (`spinFPS…` in `Sources/MoireSettings.swift`).
+
+**Boulder Opal wallpaper.** All stone fractures, rock lighting, and crystal orientation fields
+are pre-baked into GPU textures once on launch (or when style/vein/pool/seed change). Moving
+the pointer runs a zero-noise FP16 pass (60 fps over bare desktop, 30 fps over app windows)
+and pauses completely at **0% GPU and 0% CPU** once the pointer stops. On the test Mac at full
+Retina (`3584×2240`), one hover frame takes **5.05 ms** median on Intel UHD 630 (30% at 60 fps,
+15% at 30 fps, 0% idle) and **1.03 ms** median on AMD Radeon Pro 5300M (6% at 60 fps, 3% at
+30 fps, 0% idle); plain rock pixels (~74% of the screen) exit after a single texture read.
 
 **Screensaver.** 30 frames per second for the first 10 minutes, then 20. The melt is simulated
 at one pixel per point (half resolution on a Retina display). It ends when the display goes to
@@ -252,6 +283,19 @@ sleep.
      `settleTo`.
    - Not in the playground: the Colours window's flat colours with a ramp between them (`palEdge`).
 4. Run `./build.sh install`.
+
+### Boulder Opal
+
+You can tune every Boulder Opal setting live inside the app via **Boulder Opal Settings…** in
+the menu bar (saved automatically). To explore in a browser first or share presets:
+
+1. Open `playground/boulder-opal.html` in a browser with WebGL2 (Safari, Chrome and Firefox
+   have it). It runs the same pre-baked stone and opal shaders with all four stone styles and
+   live sliders.
+2. Click **Copy settings** to copy the JSON.
+3. Either click **Paste JSON** inside MoireDesk's **Boulder Opal Settings…** window to apply
+   it immediately without rebuilding, or copy the values into `Sources/BoulderOpalSettings.swift`
+   as your new defaults and run `./build.sh install`.
 
 ### Screensaver
 
@@ -386,14 +430,17 @@ Quit and reopen MoireDesk after changing one.
 | Path | What |
 |---|---|
 | `Sources/MoireApp.swift` | the app: screens, menu, frame timing, sleep and lock handling |
-| `Sources/MoireGPU.swift`, `MoireShaders.swift` | the wallpaper on the GPU |
-| `Sources/MoireSettings.swift` | every setting of the wallpaper's look |
+| `Sources/MoireGPU.swift`, `MoireShaders.swift` | the moiré wallpaper on the GPU |
+| `Sources/MoireSettings.swift` | every setting of the moiré wallpaper's look |
+| `Sources/BoulderOpalGPU.swift`, `BoulderOpalShaders.swift` | the Boulder Opal wallpaper on the GPU (pre-baked stone/crystal maps + zero-noise live hover pass) |
+| `Sources/BoulderOpalSettings.swift` | Boulder Opal presets, defaults, persistence, and JSON import/export |
+| `Sources/BoulderOpalWindow.swift` | the native Boulder Opal Settings window |
 | `Sources/Screensaver.swift` | the screensaver: starts, the windows, input, lock, log |
 | `Sources/MeltRenderer.swift`, `MeltShaders.swift` | the melt on the GPU |
 | `Sources/MeltSettings.swift` | every setting of the melt's look |
 | `Sources/ColoursWindow.swift` | the Colours window |
 | `Sources/Info.plist` | the app's bundle info |
-| `playground/index.html`, `playground/melt.html` | the wallpaper and the melt in WebGL2, with sliders |
+| `playground/index.html`, `playground/boulder-opal.html`, `playground/melt.html` | the moiré wallpaper, Boulder Opal wallpaper, and melt in WebGL2, with sliders |
 | `tools/moiretest.swift`, `tools/melttest.swift` | the offscreen GPU tests |
 | `tools/demo.swift`, `tools/make_demo.py` | render the wallpaper's README animation |
 | `tools/meltdemo.swift`, `tools/make_melt_gif.sh` | render the screensaver's README animation |

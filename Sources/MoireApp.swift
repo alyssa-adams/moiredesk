@@ -42,6 +42,8 @@ final class DeskScreen {
     private let side: Int           // overlay square, pixels
     private var band: MTLTexture?
     private var extra: MTLTexture?          // spin: each pixel's own extra turn
+    private var boulderGPU: BoulderOpalGPU?
+    private var boulderCache: BoulderOpalCache?
     private var overlayShown = false
     private var everVisible = false
 
@@ -135,6 +137,7 @@ final class DeskScreen {
     /// Spin: adds `amount` cycles of extra turn around the cursor (if it reaches this screen),
     /// then redraws the whole screen with the whole-screen turn `turn` (cycles).
     func drawSpin(turn: Double, cursor p: CGPoint, amount: Double, settings s: MoireSettings) {
+        if band == nil || extra == nil { drawBackground(s) }
         guard let band, let extra, let drawable = background.nextDrawable(), let cb = gpu.queue.makeCommandBuffer() else { return }
         if amount > 0, touches(p, radius: CGFloat(s.extent)) {
             gpu.encodeSpinStep(cb, extra: extra, cx: Float((p.x - frame.minX) * scale), cy: Float((frame.maxY - p.y) * scale),
@@ -145,6 +148,39 @@ final class DeskScreen {
         gpu.encodeSpinShow(cb, target: drawable.texture, band: band, extra: extra, uniforms: u, palette: MoireGPU.palette(s))
         cb.present(drawable)
         cb.commit()
+    }
+
+    /// Boulder Opal: pre-bakes static stone & opal noise maps once (or when geometry/style changes),
+    /// then runs the zero-noise live hover pass with the cursor as the opal light source.
+    func drawBoulderOpal(cursor p: CGPoint, settings s: BoulderOpalSettings) {
+        let bgpu: BoulderOpalGPU
+        if let existing = boulderGPU {
+            bgpu = existing
+        } else {
+            do { bgpu = try BoulderOpalGPU.get(gpu.device); boulderGPU = bgpu }
+            catch { NSLog("MoireDesk: boulder opal setup failed: \(error)"); return }
+        }
+        guard let drawable = background.nextDrawable(), let cb = bgpu.queue.makeCommandBuffer() else { return }
+        let cache: BoulderOpalCache
+        if let c = boulderCache, c.width == pixelW, c.height == pixelH, c.key == s.bakeKey {
+            cache = c
+        } else if let baked = bgpu.encodeBake(cb, width: pixelW, height: pixelH, scale: scale, settings: s, reusing: boulderCache) {
+            boulderCache = baked
+            cache = baked
+        } else {
+            NSLog("MoireDesk: boulder opal bake failed")
+            return
+        }
+        let lx = Float((p.x - frame.minX) * scale)
+        let ly = Float((frame.maxY - p.y) * scale)
+        bgpu.encodeShow(cb, target: drawable.texture, cache: cache, scale: scale, lightX: lx, lightY: ly, settings: s)
+        cb.present(drawable)
+        cb.commit()
+    }
+
+    /// Frees the pre-baked Boulder Opal textures when switching back to a moiré scheme.
+    func releaseBoulderOpal() {
+        boulderCache = nil
     }
 
     /// Does the area around the cursor reach into this screen?
@@ -223,6 +259,9 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var customColours: [UInt32] = []       // picked in the Colours window (fewer than 2: none yet)
     private var customEdges = 0.3                  // 0 sharp ... 1 soft
     private var coloursWindow: ColoursWindow?
+    private var boulderSettings = BoulderOpalSettings.load()
+    private var boulderWindow: BoulderOpalWindow?
+    private var boulderDirty = false
     private var loginItem: NSMenuItem?
     private var saverItem: NSMenuItem?
     private var saverStatusItem: NSMenuItem?
@@ -324,6 +363,7 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func rebuild() {
         screens.forEach { $0.close() }
         screens = []
+        if colours == .boulderOpal && !hasPos { pos = NSEvent.mouseLocation; hasPos = true }
         for s in NSScreen.screens {
             do {
                 let d = try DeskScreen(screen: s, settings: settings) { id in
@@ -333,7 +373,11 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     else { throw MoireError("no Metal device") }
                     return try MoireGPU.get(dev)
                 }
-                d.drawBackground(settings)
+                if colours == .boulderOpal {
+                    d.drawBoulderOpal(cursor: pos, settings: boulderSettings)
+                } else {
+                    d.drawBackground(settings)
+                }
                 screens.append(d)
             } catch {
                 NSLog("MoireDesk: screen setup failed: \(error)")
@@ -376,6 +420,18 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let m = NSEvent.mouseLocation
         timeFrames(for: m)
         guard let link else { return }
+        if colours == .boulderOpal {
+            // Boulder Opal: responds whenever the pointer moves (even over app windows), and pauses
+            // completely at 0% GPU once the smoothed light catches up.
+            let moved = m != lastMouse
+            if moved { lastMouse = m; suspendReasons.remove("saver") }
+            guard suspendReasons.isEmpty else { return }
+            if link.isPaused, moved || boulderDirty {
+                lastTick = CACurrentMediaTime() - 1.0 / 60
+                link.isPaused = false
+            }
+            return
+        }
         if settings.style == .spin {
             // Spin never settles: keep the loop running unless something above says not to
             if m != lastMouse { lastMouse = m; suspendReasons.remove("saver") }   // any mouse move ends the screensaver
@@ -403,6 +459,38 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let m = NSEvent.mouseLocation
         lastMouse = m
         if !hasPos { pos = m; hasPos = true }
+
+        if colours == .boulderOpal {
+            let fB = 1 - pow(0.08, dt * 60)
+            let prevB = pos
+            pos.x += (m.x - pos.x) * fB
+            pos.y += (m.y - pos.y) * fB
+            let speedB = hypot(pos.x - prevB.x, pos.y - prevB.y) / dt
+            let rem = hypot(m.x - pos.x, m.y - pos.y)
+            let moving = rem > 0.12 || speedB > 2.0
+            if moving || boulderDirty {
+                let desk = overDesktop(m)
+                var shown = 0
+                for d in screens where d.isShown {
+                    d.drawBoulderOpal(cursor: pos, settings: boulderSettings)
+                    shown += 1
+                }
+                if shown > 0 { boulderDirty = false }
+                let fps: Float = shown == 0 ? 10 : (desk ? 60 : 30)
+                if l.preferredFrameRateRange.preferred != fps {
+                    l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 60, preferred: fps)
+                }
+                timeFrames(for: m)
+                if !moving && !boulderDirty {
+                    pos = m
+                    l.isPaused = true
+                }
+            } else {
+                pos = m
+                l.isPaused = true
+            }
+            return
+        }
 
         let f = s.follow > 0 ? 1 - pow(s.follow, dt * 60) : 1
         let prev = pos
@@ -492,7 +580,7 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         l.target = self
         let q = NSMenuItem(title: "Quit MoireDesk", action: #selector(quit), keyEquivalent: "q")
         q.target = self
-        for (c, title) in [(MoireSettings.Colours.colour, "Colour"), (.blackAndWhite, "Black & White"), (.custom, "Custom")] {
+        for (c, title) in [(MoireSettings.Colours.colour, "Colour"), (.blackAndWhite, "Black & White"), (.boulderOpal, "Boulder Opal"), (.custom, "Custom")] {
             let it = NSMenuItem(title: title, action: #selector(pickColours(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = c.rawValue
@@ -502,6 +590,9 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ce = NSMenuItem(title: "Colours…", action: #selector(openColours), keyEquivalent: "")
         ce.target = self
         menu.addItem(ce)
+        let bo = NSMenuItem(title: "Boulder Opal Settings…", action: #selector(openBoulderOpal), keyEquivalent: "")
+        bo.target = self
+        menu.addItem(bo)
         menu.addItem(.separator())
         // The screensaver
         let ss = NSMenuItem(title: "Start Screensaver Now", action: #selector(startSaver), keyEquivalent: "")
@@ -577,10 +668,20 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Changes the wallpaper's colour scheme (from the menu or the Colours window)
     private func choose(_ c: MoireSettings.Colours) {
         if c == .custom, customColours.count < 2 { return }
+        let wasBoulder = colours == .boulderOpal
         colours = c
         UserDefaults.standard.set(c.rawValue, forKey: "colours")
+        if wasBoulder && c != .boulderOpal {
+            screens.forEach { $0.releaseBoulderOpal() }
+        }
+        if c == .boulderOpal {
+            if !hasPos { pos = NSEvent.mouseLocation; hasPos = true }
+            screens.forEach { $0.hideOverlay() }
+            boulderDirty = true
+        }
         applyColours()
         redraw()
+        wake()
         if let w = coloursWindow {
             let (shown, edges) = shownWallpaper
             w.setWallpaper(shown, edges: edges)
@@ -598,6 +699,15 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Shows the wallpaper in the colours as they are now
     private func redraw() {
+        if colours == .boulderOpal {
+            boulderDirty = true
+            if !suspendReasons.contains("melt") {
+                if !hasPos { pos = NSEvent.mouseLocation; hasPos = true }
+                for d in screens where d.isShown { d.drawBoulderOpal(cursor: pos, settings: boulderSettings) }
+                boulderDirty = false
+            }
+            return
+        }
         guard settings.style == .spin else {
             screens.forEach { $0.drawBackground(settings) }     // the area around the cursor follows on its next frame
             return
@@ -616,6 +726,7 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .custom: return (customColours, customEdges)
         case .colour: return (settings.shownPalette, 0.3)
         case .blackAndWhite: return (settings.shownPalette, 0)
+        case .boulderOpal: return (settings.shownPalette, 0.3)
         }
     }
 
@@ -628,6 +739,29 @@ final class MoireApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return MeltSettings().rainbow.map {
             NSColor(colorSpace: space, components: [CGFloat($0.x), CGFloat($0.y), CGFloat($0.z), 1], count: 4)
         }
+    }
+
+    @objc private func openBoulderOpal() {
+        let w = boulderWindow ?? makeBoulderOpalWindow()
+        boulderWindow = w
+        w.set(boulderSettings)
+        w.show()
+    }
+
+    private func makeBoulderOpalWindow() -> BoulderOpalWindow {
+        editKeys()
+        let w = BoulderOpalWindow()
+        w.onChange = { [weak self] updated, _ in
+            guard let self else { return }
+            self.boulderSettings = updated
+            updated.save()
+            if self.colours != .boulderOpal {
+                self.choose(.boulderOpal)
+            } else {
+                self.redraw()
+            }
+        }
+        return w
     }
 
     @objc private func openColours() {

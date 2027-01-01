@@ -210,7 +210,9 @@ final class ColoursWindow: NSObject, NSWindowDelegate {
         about.textColor = .secondaryLabelColor
         about.preferredMaxLayoutWidth = width - 2 * inset
 
-        let wallButtons = across([button("Default Colours", #selector(wallDefault)), button("Black & White", #selector(wallBlackWhite))])
+        let wallButtons = across([button("Default Colours", #selector(wallDefault)),
+                                  button("Black & White", #selector(wallBlackWhite)),
+                                  button("Boulder Opal", #selector(wallBoulderOpal))])
         let stack = NSStackView(views: [
             heading("Wallpaper"),
             wallRow,
@@ -258,6 +260,7 @@ final class ColoursWindow: NSObject, NSWindowDelegate {
 
     @objc private func wallDefault() { onPreset?(.colour) }
     @objc private func wallBlackWhite() { onPreset?(.blackAndWhite) }
+    @objc private func wallBoulderOpal() { onPreset?(.boulderOpal) }
     @objc private func saverDefault() { onSaver?(nil) }
     @objc private func previewNow() { onPreview?() }
 

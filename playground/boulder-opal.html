@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MoireDesk — Boulder Opal playground</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0806; overflow: hidden;
+    font: 12px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: #e8e6e3; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; }
+  #panel { position: fixed; top: 14px; right: 14px; width: 304px; max-height: calc(100vh - 28px);
+    overflow: auto; background: rgba(16, 14, 13, 0.86); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 11px; padding: 12px 14px; box-sizing: border-box; }
+  #panel.hidden { display: none; }
+  h1 { font-size: 13px; margin: 0 0 8px; font-weight: 600; display: flex; justify-content: space-between; }
+  #fps { color: #9c958d; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .group { color: #9c958d; margin: 11px 0 4px; text-transform: uppercase; font-size: 10px; letter-spacing: 0.06em; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button { background: #262220; color: #eceae6; border: 1px solid #423b37; border-radius: 7px;
+    padding: 6px 8px; font: inherit; cursor: pointer; text-align: left; }
+  button:hover { background: #332d2a; }
+  button.on { background: #eae5df; color: #161210; border-color: #eae5df; font-weight: 600; }
+  .s { margin: 7px 0; }
+  .s label { display: flex; justify-content: space-between; gap: 8px; }
+  .s label span:last-child { color: #a7a098; font-variant-numeric: tabular-nums; }
+  .s input[type=range] { width: 100%; margin: 2px 0 0; accent-color: #32c5ff; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  .row button { flex: 1; text-align: center; }
+  textarea { width: 100%; height: 68px; margin-top: 8px; box-sizing: border-box; background: #0e0c0b;
+    color: #bfb8b0; border: 1px solid #3c3632; border-radius: 6px; padding: 6px;
+    font: 10px/1.35 ui-monospace, Menlo, monospace; resize: vertical; }
+  .hint { color: #9c958d; font-size: 11px; margin-top: 8px; line-height: 1.4; }
+  #err { color: #ff8080; white-space: pre-wrap; font: 10px ui-monospace, Menlo, monospace; margin-top: 6px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>Boulder Opal playground <span id="fps"></span></h1>
+  <div class="group">Stone Style</div>
+  <div class="grid" id="styles"></div>
+  <div class="group">Cursor Hover Light (Opal Only)</div>
+  <div id="hoverSliders"></div>
+  <div class="group">Opal Fire &amp; Optics</div>
+  <div id="lightSliders"></div>
+  <div class="group">Stone &amp; Opal Mix</div>
+  <div id="stoneSliders"></div>
+  <div class="row">
+    <button id="orbit">Auto-orbit: Off</button>
+    <button id="reseed">New stone</button>
+  </div>
+  <div class="row">
+    <button id="copy">Copy settings</button>
+    <button id="reset">Reset defaults</button>
+  </div>
+  <textarea id="out" readonly></textarea>
+  <div class="hint">Pre-baked stone and crystal maps: zero per-frame noise, same shaders as MoireDesk. Click <b>Copy settings</b> and use <b>Paste JSON</b> inside MoireDesk's <b>Boulder Opal Settings…</b> window. Press <b>H</b> to hide panel.</div>
+  <div id="err"></div>
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const canvas = $('#c');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+const fail = m => { $('#err').textContent += m + '\n'; console.error(m); };
+if (!gl) fail('WebGL2 is not available in this browser.');
+
+const STYLES = [
+  {
+    id: 0, label: '1. Lightning Ironstone',
+    rockDark: [0.11, 0.068, 0.042], rockMid: [0.29, 0.19, 0.115], rockLight: [0.46, 0.32, 0.20], rockWarm: [0.38, 0.23, 0.12],
+    rockGrainAmp: 0.54, geoMode: 0, macroScale: 0.0052, subScale: 0.0135,
+    potchDark: [0.012, 0.032, 0.10], potchMilky: [0.09, 0.20, 0.34], milkyAmt: 0.22, milkyRim: 0.05,
+    specMode: 0, hueOffset: 0.12, hueSpan: 0.92, rollAmp: 2.40, featherAmp: 2.15, glintAmp: 2.00,
+    rockPinfire: 0.0, polishOpal: 0.95,
+  },
+  {
+    id: 1, label: '2. Breccia Blue-Emerald',
+    rockDark: [0.11, 0.068, 0.038], rockMid: [0.30, 0.20, 0.105], rockLight: [0.48, 0.34, 0.19], rockWarm: [0.40, 0.26, 0.12],
+    rockGrainAmp: 0.65, geoMode: 1, macroScale: 0.0068, subScale: 0.0175,
+    potchDark: [0.025, 0.08, 0.20], potchMilky: [0.38, 0.64, 0.74], milkyAmt: 0.62, milkyRim: 0.34,
+    specMode: 1, hueOffset: 0.10, hueSpan: 0.88, rollAmp: 2.35, featherAmp: 2.20, glintAmp: 2.00,
+    rockPinfire: 0.0, polishOpal: 0.85,
+  },
+  {
+    id: 2, label: '3. Spiderweb Cobalt',
+    rockDark: [0.10, 0.072, 0.055], rockMid: [0.26, 0.19, 0.14], rockLight: [0.42, 0.33, 0.25], rockWarm: [0.34, 0.24, 0.14],
+    rockGrainAmp: 0.60, geoMode: 2, macroScale: 0.0072, subScale: 0.0195,
+    potchDark: [0.018, 0.048, 0.18], potchMilky: [0.14, 0.32, 0.56], milkyAmt: 0.32, milkyRim: 0.12,
+    specMode: 2, hueOffset: 0.02, hueSpan: 0.82, rollAmp: 2.50, featherAmp: 2.25, glintAmp: 2.10,
+    rockPinfire: 0.0, polishOpal: 0.95,
+  },
+  {
+    id: 3, label: '4. Ochre Fire Matrix',
+    rockDark: [0.14, 0.08, 0.032], rockMid: [0.40, 0.26, 0.095], rockLight: [0.62, 0.44, 0.17], rockWarm: [0.58, 0.37, 0.085],
+    rockGrainAmp: 0.66, geoMode: 3, macroScale: 0.0056, subScale: 0.0145,
+    potchDark: [0.035, 0.07, 0.20], potchMilky: [0.44, 0.62, 0.80], milkyAmt: 0.58, milkyRim: 0.22,
+    specMode: 3, hueOffset: 0.14, hueSpan: 1.00, rollAmp: 2.35, featherAmp: 2.20, glintAmp: 2.20,
+    rockPinfire: 2.00, polishOpal: 0.90,
+  },
+];
+
+// Defaults match Sources/BoulderOpalSettings.swift
+const HOVER_CTRL = [
+  ['hoverSize',   'Hover radius',       0.05, 0.70, 0.01, 0.61],
+  ['hoverBright', 'Hover brightness',   0.00, 1.00, 0.02, 0.00],
+  ['hoverShift',  'Hover angle shift',  0.00, 1.00, 0.02, 0.46],
+  ['lightZ',      'Light tilt height',  0.08, 0.95, 0.01, 0.59],
+];
+const LIGHT_CTRL = [
+  ['fireGain',   'Opal fire strength',  0.40, 1.80, 0.02, 0.74],
+  ['polish',     'Opal glass gloss',    0.00, 2.00, 0.05, 1.90],
+  ['parallax',   'Opal depth parallax', 0.00, 32.0, 1.00, 8.00],
+  ['ambient',    'Opal resting glow',   0.00, 0.80, 0.01, 0.34],
+  ['hueShift',   'Hue shift',          -0.50, 0.50, 0.01, -0.40],
+];
+const STONE_CTRL = [
+  ['stoneLight', 'Stone brightness (fixed)', 0.35, 1.35, 0.01, 1.04],
+  ['poolBias',   'Crystal pool size',       -0.12, 0.18, 0.01, -0.05],
+  ['veinBoost',  'Crack opal veins',         0.00, 1.80, 0.05, 0.90],
+  ['pinScale',   'Matrix pinfire sparks',    0.00, 2.00, 0.05, 0.45],
+  ['milkyScale', 'Milky vs dark potch',      0.00, 1.60, 0.05, 1.35],
+];
+
+const ALL_CTRL = [...HOVER_CTRL, ...LIGHT_CTRL, ...STONE_CTRL];
+const DEFAULTS = { styleIdx: 3, orbit: false, seedX: 0, seedY: 0 };
+for (const [k, , , , , def] of ALL_CTRL) DEFAULTS[k] = def;
+
+const STORE = 'moiredesk-boulder-opal-v1';
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem(STORE)); } catch (e) {}
+const state = { ...DEFAULTS, ...(saved || {}) };
+
+function syncJSON() {
+  try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {}
+  const clean = { style: STYLES[state.styleIdx].label };
+  for (const [k] of ALL_CTRL) clean[k] = state[k];
+  clean.seed = [state.seedX, state.seedY];
+  $('#out').value = JSON.stringify(clean, null, 1);
+}
+
+const VS = `#version 300 es
+in vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }`;
+
+const NOISE_GLSL = `
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+uint hash2i(ivec2 p, uint seed) {
+  return pcg(uint(p.x) * 73856093u ^ pcg(uint(p.y) * 19349663u ^ seed));
+}
+float u01(uint h) { return float(h & 0x00FFFFFFu) * (1.0 / 16777216.0); }
+
+float gnoise(vec2 p, uint seed) {
+  vec2 i = floor(p), f = p - i;
+  ivec2 z = ivec2(i);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a0 = u01(hash2i(z, seed)) * 6.2831853;
+  float a1 = u01(hash2i(z + ivec2(1,0), seed)) * 6.2831853;
+  float a2 = u01(hash2i(z + ivec2(0,1), seed)) * 6.2831853;
+  float a3 = u01(hash2i(z + ivec2(1,1), seed)) * 6.2831853;
+  float v0 = dot(vec2(cos(a0), sin(a0)), f);
+  float v1 = dot(vec2(cos(a1), sin(a1)), f - vec2(1.0, 0.0));
+  float v2 = dot(vec2(cos(a2), sin(a2)), f - vec2(0.0, 1.0));
+  float v3 = dot(vec2(cos(a3), sin(a3)), f - vec2(1.0, 1.0));
+  return mix(mix(v0, v1, u.x), mix(v2, v3, u.x), u.y);
+}
+float vnoise(vec2 p, uint seed) {
+  vec2 i = floor(p), f = p - i;
+  ivec2 z = ivec2(i);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(u01(hash2i(z, seed)), u01(hash2i(z + ivec2(1,0), seed)), u.x),
+    mix(u01(hash2i(z + ivec2(0,1), seed)), u01(hash2i(z + ivec2(1,1), seed)), u.x),
+    u.y
+  );
+}
+float fbm2(vec2 p, uint seed) {
+  float s = 0.5 * gnoise(p, seed);
+  p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(3.17, 1.91);
+  return s + 0.25 * gnoise(p, seed + 1013u);
+}
+float fbm3(vec2 p, uint seed) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 3; i++) { s += a * gnoise(p, seed + uint(i) * 1013u); p = r * p + vec2(3.17, 1.91); a *= 0.5; }
+  return s;
+}
+float fbm4(vec2 p, uint seed) {
+  float s = 0.0, a = 0.5;
+  mat2 r = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 4; i++) { s += a * gnoise(p, seed + uint(i) * 1013u); p = r * p + vec2(3.17, 1.91); a *= 0.5; }
+  return s;
+}
+float ridged3(vec2 p, uint seed) {
+  float s = 0.0, a = 0.55, w = 1.0;
+  mat2 r = mat2(1.65, 1.15, -1.15, 1.65);
+  for (int i = 0; i < 3; i++) {
+    float n = clamp(1.0 - abs(gnoise(p, seed + uint(i) * 1319u) * 1.65), 0.0, 1.0);
+    n = n * n * w; w = clamp(n * 1.8, 0.15, 1.0); s += a * n;
+    p = r * p + vec2(4.13, -2.71); a *= 0.5;
+  }
+  return s;
+}
+`;
+
+// Pass 1A: Full-res static stone, fractures, unscaled fixed lighting, and spark/pinfire map
+const BAKE_STONE_FS = `#version 300 es
+precision highp float; precision highp int;
+${NOISE_GLSL}
+uniform vec2 uSeed;
+uniform float uPtScale, uGeoMode, uMacroScale, uSubScale, uRockGrainAmp, uMilkyAmt, uMilkyRim, uPoolBias, uVeinBoost, uRockPinfire;
+uniform vec3 uRockDark, uRockMid, uRockLight, uRockWarm;
+layout(location = 0) out vec4 oBase;
+layout(location = 1) out vec4 oGeo;
+layout(location = 2) out vec4 oSpark;
+
+struct Voro { float edge; uint id; vec2 cellPos; };
+Voro voronoiEdge(vec2 p, float jitter, uint seed) {
+  ivec2 ip = ivec2(floor(p));
+  vec2 fp = p - vec2(ip);
+  float md = 1e9; vec2 mr = vec2(0.0); ivec2 mg = ivec2(0); uint bid = 0u;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      uint h = hash2i(ip + ivec2(i, j), seed);
+      vec2 o = vec2(0.5) + jitter * (vec2(u01(h), u01(pcg(h))) - 0.5);
+      vec2 r = vec2(float(i), float(j)) + o - fp;
+      float d = dot(r, r);
+      if (d < md) { md = d; mr = r; mg = ivec2(i, j); bid = h; }
+    }
+  }
+  float edge = 1e9;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      ivec2 g = mg + ivec2(i, j);
+      if (g == mg) continue;
+      uint h = hash2i(ip + g, seed);
+      vec2 o = vec2(0.5) + jitter * (vec2(u01(h), u01(pcg(h))) - 0.5);
+      vec2 r = vec2(g) + o - fp;
+      vec2 diff = r - mr;
+      float len = length(diff);
+      if (len > 1e-5) edge = min(edge, dot(0.5 * (mr + r), diff) / len);
+    }
+  }
+  return Voro(edge, bid, -mr);
+}
+
+void main() {
+  vec2 p = gl_FragCoord.xy * uPtScale + uSeed;
+  float wf1 = fbm4(p * 0.0020 + vec2(2.3, -1.5), 101u);
+  float wf2 = fbm4(p * 0.0020 + vec2(-3.8, 5.1), 211u);
+
+  vec2 j1 = vec2(fbm3(p * uMacroScale * 2.1 + vec2(3.7,-2.1), 503u), fbm3(p * uMacroScale * 2.1 + vec2(-5.2,4.8), 607u)) * 0.36;
+  vec2 c1 = vec2(fbm3(p * uMacroScale * 9.0, 709u), fbm3(p * uMacroScale * 9.0 + vec2(11.3,-7.1), 811u)) * 0.07;
+  Voro vM = voronoiEdge(p * uMacroScale + j1 + c1, 0.90, 1009u);
+
+  vec2 j2 = vec2(fbm3(p * uSubScale * 2.2 + vec2(-1.4,6.3), 1103u), fbm3(p * uSubScale * 2.2 + vec2(8.9,-3.5), 1201u)) * 0.32;
+  vec2 c2 = vec2(fbm2(p * uSubScale * 8.5 + vec2(2.1,-4.4), 1307u), fbm2(p * uSubScale * 8.5 + vec2(-6.7,3.2), 1409u)) * 0.07;
+  Voro vS = voronoiEdge(p * uSubScale + j2 + c2, 0.92, 2003u);
+
+  float rockSD = 1.0, hairline = 0.0, hairlineOpal = 0.0;
+  float cellVar = u01(pcg(vM.id ^ 0x55AAu));
+  float subVar  = u01(pcg(vS.id ^ 0xAA55u));
+
+  if (uGeoMode < 0.5) {
+    float f1 = abs(fbm4(vec2(p.x*0.88+p.y*0.45, -p.x*0.38+p.y*0.92)*0.0020 + 1.35*vec2(wf1,wf2), 307u));
+    float f2 = abs(fbm4(vec2(p.x*0.48-p.y*0.85,  p.x*0.85+p.y*0.50)*0.0026 + vec2(1.25*wf2+6.2, -1.25*wf1-2.4), 353u));
+    float f3 = abs(fbm3(p*0.0044 + vec2(1.55*wf1-4.1, -1.40*wf2+3.3), 389u));
+    float wv = (0.65 + 0.70 * (0.5 + fbm2(p * 0.0055, 719u))) * (1.0 + uPoolBias * 3.0);
+    float d1 = f1 - 0.036 * wv, d2 = f2 - 0.024 * wv, d3 = f3 - 0.014 * wv;
+    float crinkle = 0.008 * fbm3(p * 0.032, 733u);
+    float veinSD = min(min(d1, d2 * 1.15), d3 * 1.45) + crinkle;
+    float junc = 1.0 - smoothstep(0.02, 0.14, min(f1, f2));
+    rockSD = min(veinSD * 1.8, vM.edge - 0.042 * junc * junc);
+    float hGate = smoothstep(0.10, 0.60, fbm3(p * 0.007 + vec2(1.1,-2.2), 2903u) + 0.52);
+    float h1 = (1.0 - smoothstep(0.002, 0.015, vM.edge)) * hGate;
+    float h2 = (1.0 - smoothstep(0.002, 0.013, vS.edge)) * (1.0 - smoothstep(0.02, 0.18, min(f1, f2)));
+    hairline = max(h1, h2 * 0.90);
+    hairlineOpal = hairline * (1.0 - smoothstep(0.01, 0.12, min(f1, f2))) * 0.85;
+  } else if (uGeoMode < 1.5) {
+    float bandF = abs(fbm3(vec2(p.x*0.72+p.y*0.68, -p.x*0.65+p.y*0.75)*0.0014 + 0.95*vec2(wf1,wf2), 409u));
+    float brecciaZone = 1.0 - smoothstep(0.05, 0.32, bandF);
+    float pool = smoothstep(0.56, 0.78, 0.5 + fbm3(p * 0.0022 + vec2(wf1, -wf2), 457u));
+    float flood = clamp(0.76 * brecciaZone + 0.55 * pool + uPoolBias, 0.0, 1.0);
+    float oM = 0.006 + 0.105 * pow(flood, 1.45) * (0.60 + 0.80 * cellVar);
+    float oS = 0.003 + 0.088 * pow(flood, 1.55) * (0.55 + 0.85 * subVar);
+    rockSD = min(vM.edge - oM, (vS.edge - oS) * (uMacroScale / uSubScale) * 1.15);
+    float eye = smoothstep(0.68, 0.88, pool * (0.4 + 0.6 * brecciaZone));
+    rockSD -= eye * 0.22 * (subVar < 0.70 ? 1.0 : 0.0);
+    hairline = (1.0 - smoothstep(0.002, 0.015, vS.edge)) * (1.0 - flood) * 0.75;
+    hairlineOpal = hairline * 0.60;
+  } else if (uGeoMode < 2.5) {
+    float f1 = abs(fbm4(vec2(p.x*0.88+p.y*0.45, -p.x*0.38+p.y*0.92)*0.0020 + 1.35*vec2(wf1,wf2), 307u));
+    float f2 = abs(fbm4(vec2(p.x*0.48-p.y*0.85,  p.x*0.85+p.y*0.50)*0.0026 + vec2(1.25*wf2+6.2, -1.25*wf1-2.4), 353u));
+    float f3 = abs(fbm3(p*0.0044 + vec2(1.55*wf1-4.1, -1.40*wf2+3.3), 389u));
+    float bandF = abs(fbm3(vec2(p.x*0.72+p.y*0.68, -p.x*0.65+p.y*0.75)*0.0014 + 0.95*vec2(wf1,wf2), 409u));
+    float brecciaZone = 1.0 - smoothstep(0.05, 0.32, bandF);
+    float webCore = clamp(0.80 * (1.0 - smoothstep(0.04, 0.26, min(f1, f2))) + 0.50 * brecciaZone + uPoolBias, 0.0, 1.0);
+    float oM = 0.003 + 0.082 * pow(webCore, 1.65);
+    float oS = 0.002 + 0.072 * pow(webCore, 1.75) * (0.50 + 0.95 * subVar);
+    rockSD = min(min(vM.edge - oM, (vS.edge - oS) * (uMacroScale / uSubScale) * 1.15), (f3 - 0.012 * webCore) * 1.4);
+    float h1 = (1.0 - smoothstep(0.002, 0.015, vS.edge)) * smoothstep(0.12, 0.62, webCore);
+    hairline = h1 * 0.95; hairlineOpal = h1 * 0.88;
+  } else {
+    float winN = 0.5 + fbm4(vec2(p.x*0.88-p.y*0.42, p.x*0.42+p.y*0.88)*0.0022 + 1.35*vec2(wf1,wf2), 419u);
+    float jagg = 0.08 * fbm3(p * 0.024, 733u);
+    float sdWin = ((0.61 - uPoolBias) - (winN + jagg)) * 0.85;
+    float rimZ = smoothstep(0.45 - uPoolBias, 0.66 - uPoolBias, winN);
+    float sdS = (vS.edge - (0.008 + 0.070 * rimZ * (0.5 + 0.8 * subVar))) * (uMacroScale / uSubScale) * 1.15;
+    rockSD = min(sdWin, sdS);
+    float hGate = smoothstep(0.08, 0.58, fbm3(p * 0.009, 2903u) + 0.54);
+    hairline = max((1.0 - smoothstep(0.003, 0.020, vM.edge)) * hGate, (1.0 - smoothstep(0.003, 0.017, vS.edge)) * hGate * 0.88);
+    hairlineOpal = hairline * smoothstep(0.32 - uPoolBias * 0.5, 0.60 - uPoolBias * 0.5, winN) * 0.82;
+  }
+  hairlineOpal = clamp(hairlineOpal * uVeinBoost, 0.0, 1.0);
+
+  float rockMask = smoothstep(-0.004, 0.007, rockSD);
+  float opalDepth = clamp(-rockSD * 8.0, 0.0, 1.0);
+
+  // Rock albedo + granular grit + fixed stone lighting (unscaled by uStoneLight)
+  float grit1 = fbm3(p * 0.20 + vec2(1.1,-2.3), 4001u);
+  float grit2 = fbm2(p * 0.52 + vec2(-3.2,1.7), 4057u);
+  float grain = u01(hash2i(ivec2(p), 4111u)) - 0.5;
+  float mottle = 0.5 + 0.5 * fbm4(p * 0.0065 + vec2(4.2,1.9), 4211u);
+  float clastTone = 0.5 * u01(pcg(vM.id)) + 0.5 * u01(pcg(vS.id));
+
+  vec3 rc = mix(uRockDark, uRockMid, clamp(0.25 + 0.75 * clastTone, 0.0, 1.0));
+  rc = mix(rc, uRockWarm, smoothstep(0.36, 0.80, mottle) * 0.78);
+  rc = mix(rc, uRockLight, smoothstep(0.12, 0.52, grit1 + 0.42 * grit2) * uRockGrainAmp);
+  float speck = (grain > 0.39 ? 0.12 : (grain < -0.39 ? -0.09 : 0.0)) * uRockGrainAmp;
+  rc += vec3(speck, speck * 0.78, speck * 0.50);
+  float edgeBevel = smoothstep(0.0, 0.032, rockSD);
+  rc *= (0.58 + 0.42 * edgeBevel) * (1.0 - 0.84 * hairline * (1.0 - 0.55 * hairlineOpal));
+
+  float rnx = (fbm2((p + vec2(1.2,0.0))*0.19, 4337u) - fbm2((p - vec2(1.2,0.0))*0.19, 4337u)) * 0.56 * uRockGrainAmp;
+  float rny = (fbm2((p + vec2(0.0,1.2))*0.19, 4337u) - fbm2((p - vec2(0.0,1.2))*0.19, 4337u)) * 0.56 * uRockGrainAmp;
+  vec3 Nrock = normalize(vec3(vec2(rnx, rny) + vS.cellPos * 0.15 * (1.0 - edgeBevel), 1.0));
+  vec3 Lstone = normalize(vec3(-0.28, 0.35, 0.89));
+  vec3 Hstone = normalize(Lstone + vec3(0.0, 0.0, 1.0));
+  float diffUnit = 0.34 + 0.66 * max(dot(Nrock, Lstone), 0.0);
+  float sheenUnit = pow(max(dot(Nrock, Hstone), 0.0), 22.0) * 0.045 * (1.0 - 0.7 * hairline);
+  vec3 litRockUnit = clamp(rc * diffUnit + vec3(sheenUnit, sheenUnit * 0.94, sheenUnit * 0.86), 0.0, 1.0);
+
+  float cloud = 0.5 + 0.5 * fbm4(p * 0.012 + vec2(2.2*wf1, -2.0*wf2), 5003u);
+  float rimHug = (1.0 - smoothstep(0.0, 0.42, opalDepth)) * uMilkyRim;
+  float bodyMixBase = clamp(uMilkyAmt * (0.32 + 0.68 * cloud) + rimHug, 0.0, 0.88);
+
+  vec4 sparkOut = vec4(0.5, 0.5, 0.0, 0.0);
+  float active = 0.0;
+  if (rockMask < 0.992 || hairlineOpal > 0.008) {
+    vec3 N3 = normalize(vec3((vnoise(p*0.23,6401u)-0.5)*2.2, (vnoise(p*0.23+vec2(19.3,-11.7),6421u)-0.5)*2.2, 0.62));
+    sparkOut = vec4(N3.xy * 0.5 + 0.5, smoothstep(0.62, 0.92, vnoise(p*0.20 + vec2(7.1,3.9), 6449u)), vnoise(p*0.14, 6469u));
+    active = 1.0;
+  } else if (uRockPinfire > 0.0) {
+    float pGate = smoothstep(0.77, 0.93, vnoise(p * 0.13 + vec2(3.1,-4.7), 7703u));
+    if (pGate > 0.008) {
+      vec3 rn = normalize(vec3((vnoise(p*0.13,7717u)-0.5)*2.0, (vnoise(p*0.13+vec2(13.7,-8.2),7727u)-0.5)*2.0, 0.70));
+      sparkOut = vec4(rn.xy * 0.5 + 0.5, pGate, vnoise(p*0.07, 7741u));
+      active = 0.5;
+    }
+  }
+
+  oBase  = vec4(litRockUnit, active);
+  oGeo   = vec4(rockMask, opalDepth, bodyMixBase, hairlineOpal);
+  oSpark = sparkOut;
+}`;
+
+// Pass 1B: Half-res smooth opal Bragg crystal fields (L1, L2, Nopal)
+const BAKE_FIELDS_FS = `#version 300 es
+precision highp float; precision highp int;
+${NOISE_GLSL}
+uniform vec2 uSeed;
+uniform float uPtScale;
+layout(location = 0) out vec4 oL1;
+layout(location = 1) out vec4 oL2;
+layout(location = 2) out vec4 oNopal;
+
+void main() {
+  vec2 p = (gl_FragCoord.xy * 2.0) * uPtScale + uSeed;
+  float wx = fbm3(p * 0.0065 + vec2(1.7,-2.3), 6001u);
+  float wy = fbm3(p * 0.0065 + vec2(-4.1,3.5), 6011u);
+  vec2 w = vec2(wx, wy);
+
+  vec3 N1 = normalize(vec3(
+    fbm3(p * 0.011 + 1.5 * w + vec2(2.0,-1.0), 6101u) * 1.55,
+    fbm3(p * 0.011 + 1.5 * vec2(wy, -wx) + vec2(-3.0,4.0), 6113u) * 1.55,
+    0.75
+  ));
+  float rollMask = smoothstep(0.22, 0.78, 0.5 + 0.5 * fbm3(p * 0.013 + 2.0 * w, 6121u));
+  float sp1 = 0.5 + fbm3(p * 0.0075 + 1.8 * w, 6131u) * 1.35;
+
+  vec2 fw = vec2(fbm2(p * 0.016 + vec2(5.2,-2.9), 6203u), fbm2(p * 0.016 + vec2(-1.8,6.1), 6217u));
+  vec3 N2 = normalize(vec3(
+    fbm3(p * 0.025 + 1.8 * fw, 6229u) * 1.95,
+    fbm3(p * 0.025 + 1.8 * vec2(-fw.y, fw.x) + vec2(7.1,-3.3), 6247u) * 1.95,
+    0.65
+  ));
+  float feather = smoothstep(0.32, 0.80, ridged3(p * 0.021 + 1.2 * fw, 6263u));
+  float sp2 = 0.5 + fbm2(p * 0.013 + 1.3 * fw + vec2(3.4,-4.1), 6277u) * 1.45;
+
+  float onx = (fbm2((p + vec2(2.0,0.0))*0.045, 6311u) - fbm2((p - vec2(2.0,0.0))*0.045, 6311u)) * 0.16;
+  float ony = (fbm2((p + vec2(0.0,2.0))*0.045, 6311u) - fbm2((p - vec2(0.0,2.0))*0.045, 6311u)) * 0.16;
+  vec3 Nopal = normalize(vec3(onx, ony, 1.0));
+
+  oL1    = vec4(N1.xy * 0.5 + 0.5, rollMask, clamp((sp1 + 0.5) * 0.5, 0.0, 1.0));
+  oL2    = vec4(N2.xy * 0.5 + 0.5, feather,  clamp((sp2 + 0.5) * 0.5, 0.0, 1.0));
+  oNopal = vec4(Nopal.xy * 0.5 + 0.5, 0.0, 1.0);
+}`;
+
+// Pass 2: Zero-noise live cursor hover shader (1-tap early-out on plain rock!)
+const SHOW_FS = `#version 300 es
+precision highp float; precision highp int;
+uniform sampler2D uBase, uGeo, uSpark, uL1, uL2, uNopal;
+uniform vec2 uRes, uLight;
+uniform float uPtScale, uHoverSize, uHoverBright, uHoverShift, uLightZ;
+uniform float uFireGain, uPolish, uParallax, uAmbient, uHueShift;
+uniform float uStoneLight, uPinScale, uMilkyScale;
+uniform float uSpecMode, uHueOffset, uHueSpan, uRollAmp, uFeatherAmp, uGlintAmp, uRockPinfire, uPolishOpal;
+uniform vec3 uPotchDark, uPotchMilky;
+out vec4 o;
+
+vec3 opalSpectrum(float t) {
+  t = fract(t);
+  float x = t * 7.0;
+  int i = clamp(int(floor(x)), 0, 6);
+  float f = x - float(i);
+  f = f * f * (3.0 - 2.0 * f);
+  vec3 S[8];
+  if (uSpecMode < 0.5) {
+    S[0]=vec3(0.02,0.10,0.92); S[1]=vec3(0.00,0.52,1.00); S[2]=vec3(0.00,0.95,0.52); S[3]=vec3(0.10,1.00,0.16);
+    S[4]=vec3(0.96,0.78,0.00); S[5]=vec3(1.00,0.36,0.00); S[6]=vec3(0.85,0.06,0.14); S[7]=S[0];
+  } else if (uSpecMode < 1.5) {
+    S[0]=vec3(0.04,0.12,0.96); S[1]=vec3(0.02,0.36,1.00); S[2]=vec3(0.00,0.84,0.88); S[3]=vec3(0.00,0.98,0.38);
+    S[4]=vec3(0.32,1.00,0.10); S[5]=vec3(1.00,0.62,0.00); S[6]=vec3(1.00,0.28,0.02); S[7]=S[0];
+  } else if (uSpecMode < 2.5) {
+    S[0]=vec3(0.04,0.08,0.85); S[1]=vec3(0.03,0.22,1.00); S[2]=vec3(0.02,0.52,1.00); S[3]=vec3(0.00,0.92,0.74);
+    S[4]=vec3(0.00,1.00,0.36); S[5]=vec3(1.00,0.52,0.00); S[6]=vec3(0.18,0.08,0.92); S[7]=S[0];
+  } else {
+    S[0]=vec3(0.05,0.16,1.00); S[1]=vec3(0.00,0.84,0.96); S[2]=vec3(0.00,0.98,0.34); S[3]=vec3(1.00,0.74,0.00);
+    S[4]=vec3(1.00,0.30,0.00); S[5]=vec3(1.00,0.04,0.36); S[6]=vec3(0.46,0.08,0.98); S[7]=S[0];
+  }
+  return mix(S[i], S[i+1], f);
+}
+
+vec3 unpackN(vec2 enc) {
+  vec2 xy = enc * 2.0 - 1.0;
+  return vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
+}
+
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  vec4 base = texelFetch(uBase, q, 0);
+  vec3 litRock = base.rgb * uStoneLight;
+  if (base.a < 0.05) { o = vec4(clamp(litRock, 0.0, 1.0), 1.0); return; }
+
+  vec2 px = gl_FragCoord.xy;
+  vec3 Lsky = normalize(vec3(-0.34, 0.38, 0.86));
+  float rNorm = length(uLight - px) / max(uRes.x * uHoverSize, 1.0);
+  float hoverMask = exp(-2.2 * rNorm * rNorm);
+  float lz = max(uLightZ, 0.08) * (uRes.x * uPtScale * max(uHoverSize * 1.4, 0.24));
+  vec3 Lcur = normalize(vec3((uLight - px) * uPtScale + vec2(18.0, -14.0), lz));
+  vec3 Ldir = normalize(mix(Lsky, Lcur, hoverMask * uHoverShift));
+  vec3 H = normalize(Ldir + vec3(0.0, 0.0, 1.0));
+
+  float baseLevel = 0.55 + 0.95 * uAmbient;
+  float fireLevel = baseLevel * (1.0 + uHoverBright * hoverMask) * uFireGain;
+
+  if (base.a < 0.75) {
+    float pinStrength = uRockPinfire * uPinScale;
+    if (pinStrength > 0.0) {
+      vec4 sp = texelFetch(uSpark, q, 0);
+      vec3 rn = unpackN(sp.rg);
+      float al = max(dot(H, rn), 0.0);
+      float pf = pow(al, 15.0) * sp.b * fireLevel * 1.35;
+      litRock += opalSpectrum(sp.a + uHueShift + (1.0 - al) * 0.65) * (pf * pinStrength);
+    }
+    o = vec4(clamp(litRock, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  vec4 geo = texelFetch(uGeo, q, 0);
+  float rockMask = geo.r, opalDepth = geo.g, hairlineOpal = geo.a;
+  float bodyMix = clamp(geo.b * uMilkyScale, 0.0, 0.92);
+  vec2 uv = px / uRes;
+
+  vec4 l1 = texture(uL1, uv);
+  vec3 N1 = unpackN(l1.rg);
+  float align1 = max(dot(H, N1), 0.0);
+  float flash1 = pow(align1, 7.5) * (0.30 + 0.70 * l1.b);
+  float hue1 = uHueOffset + uHueShift + (l1.a * 2.0 - 0.5) * uHueSpan + (1.0 - dot(Ldir, N1)) * 0.90;
+  vec3 colRoll = opalSpectrum(hue1) * flash1;
+
+  vec2 par = -Ldir.xy * (uParallax * (0.30 + 0.70 * opalDepth));
+  vec4 l2 = texture(uL2, (px + par / uPtScale) / uRes);
+  vec3 N2 = unpackN(l2.rg);
+  float align2 = max(dot(H, N2), 0.0);
+  float flash2 = pow(align2, 11.0) * l2.b;
+  float hue2 = uHueOffset + uHueShift + 0.22 + (l2.a * 2.0 - 0.5) * (uHueSpan * 1.15) + (1.0 - dot(Ldir, N2)) * 0.95;
+  vec3 colFeather = opalSpectrum(hue2) * flash2;
+
+  vec4 sp = texelFetch(uSpark, q, 0);
+  vec3 N3 = unpackN(sp.rg);
+  float align3 = max(dot(H, N3), 0.0);
+  float flash3 = pow(align3, 26.0) * sp.b;
+  float hue3 = uHueOffset + uHueShift + sp.a * 1.1 + (1.0 - align3) * 0.7;
+  vec3 colGlint = opalSpectrum(hue3) * flash3;
+
+  vec3 fire = (colRoll * uRollAmp + colFeather * (uFeatherAmp * (0.48 + 0.52 * opalDepth)) + colGlint * uGlintAmp) * fireLevel;
+  float fMax = max(fire.r, max(fire.g, fire.b));
+  if (fMax > 0.001) fire *= (fMax / (1.0 + 0.78 * fMax)) / fMax;
+
+  vec3 Nopal = unpackN(texture(uNopal, uv).rg);
+  float specO = pow(max(dot(Nopal, H), 0.0), 220.0) * 0.20 * uPolishOpal * uPolish * (0.15 + 0.85 * hoverMask);
+
+  float bodyLift = 0.72 + 0.28 * uAmbient + 0.22 * uHoverBright * hoverMask;
+  vec3 opalBody = mix(uPotchDark, uPotchMilky, bodyMix) * ((0.36 + 0.64 * smoothstep(0.0, 0.22, opalDepth)) * bodyLift);
+  float fMag2 = max(fire.r, max(fire.g, fire.b));
+  vec3 litOpal = opalBody * (1.0 - 0.50 * clamp(fMag2, 0.0, 1.0)) + fire * 1.12 + vec3(specO);
+  if (hairlineOpal > 0.008 && rockMask > 0.1) {
+    litRock = mix(litRock, uPotchDark * 1.2 + fire * 1.28, clamp(hairlineOpal * 0.90, 0.0, 0.92));
+  }
+  o = vec4(clamp(mix(litOpal, litRock, rockMask), 0.0, 1.0), 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function prog(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+  return { p, u };
+}
+let P;
+try { P = { stone: prog(BAKE_STONE_FS), fields: prog(BAKE_FIELDS_FS), show: prog(SHOW_FS) }; } catch (e) { fail(e.message); }
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+function makeTex8(w, h, linear) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function makeFbo(...texs) {
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(texs.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+  return f;
+}
+
+const cache = { w: 0, h: 0, key: '', base: null, geo: null, spark: null, l1: null, l2: null, nopal: null, fboStone: null, fboFields: null };
+function setU(pr, dict) {
+  for (const [k, v] of Object.entries(dict)) {
+    const loc = pr.u[k]; if (!loc) continue;
+    if (typeof v === 'number') gl.uniform1f(loc, v);
+    else if (v.length === 2) gl.uniform2fv(loc, v);
+    else if (v.length === 3) gl.uniform3fv(loc, v);
+  }
+}
+
+let ptScale = 1.0;
+function ensureBake() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+  ptScale = 1.5 / dpr;
+  const w = Math.max(2, Math.round(innerWidth * dpr)), h = Math.max(2, Math.round(innerHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const st = STYLES[state.styleIdx];
+  const key = [w, h, state.styleIdx, state.seedX, state.seedY, state.poolBias, state.veinBoost].join();
+  if (key === cache.key) return;
+  const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
+  if (cache.w !== w || cache.h !== h) {
+    [cache.base, cache.geo, cache.spark, cache.l1, cache.l2, cache.nopal].forEach(t => t && gl.deleteTexture(t));
+    [cache.fboStone, cache.fboFields].forEach(f => f && gl.deleteFramebuffer(f));
+    cache.base = makeTex8(w, h, false); cache.geo = makeTex8(w, h, false); cache.spark = makeTex8(w, h, false);
+    cache.l1 = makeTex8(hw, hh, true); cache.l2 = makeTex8(hw, hh, true); cache.nopal = makeTex8(hw, hh, true);
+    cache.fboStone = makeFbo(cache.base, cache.geo, cache.spark);
+    cache.fboFields = makeFbo(cache.l1, cache.l2, cache.nopal);
+    cache.w = w; cache.h = h;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, cache.fboStone);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(P.stone.p);
+  setU(P.stone, {
+    uSeed: [state.seedX, state.seedY], uPtScale: ptScale, uGeoMode: st.geoMode,
+    uMacroScale: st.macroScale, uSubScale: st.subScale, uRockGrainAmp: st.rockGrainAmp,
+    uMilkyAmt: st.milkyAmt, uMilkyRim: st.milkyRim, uPoolBias: state.poolBias,
+    uVeinBoost: state.veinBoost, uRockPinfire: st.rockPinfire,
+    uRockDark: st.rockDark, uRockMid: st.rockMid, uRockLight: st.rockLight, uRockWarm: st.rockWarm,
+  });
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, cache.fboFields);
+  gl.viewport(0, 0, hw, hh);
+  gl.useProgram(P.fields.p);
+  setU(P.fields, { uSeed: [state.seedX, state.seedY], uPtScale: ptScale });
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cache.key = key;
+  dirty = true;
+}
+
+const mouse = { tx: 0.5, ty: 0.5, x: 0.5, y: 0.5 };
+let dirty = true;
+addEventListener('pointermove', e => { mouse.tx = e.clientX / innerWidth; mouse.ty = 1.0 - e.clientY / innerHeight; dirty = true; });
+addEventListener('resize', () => { dirty = true; });
+addEventListener('keydown', e => { if (e.key === 'h' || e.key === 'H') $('#panel').classList.toggle('hidden'); });
+
+function buildSliderGroup(container, list) {
+  container.innerHTML = '';
+  for (const [k, label, min, max, step] of list) {
+    const d = document.createElement('div'); d.className = 's';
+    d.innerHTML = `<label><span>${label}</span><span>${state[k]}</span></label><input type="range" min="${min}" max="${max}" step="${step}" value="${state[k]}">`;
+    const inp = d.querySelector('input'), val = d.querySelector('label span:last-child');
+    inp.oninput = () => { state[k] = +inp.value; val.textContent = inp.value; dirty = true; syncJSON(); };
+    container.appendChild(d);
+  }
+}
+
+function buildUI() {
+  const sb = $('#styles'); sb.innerHTML = '';
+  STYLES.forEach((st, i) => {
+    const b = document.createElement('button');
+    b.textContent = st.label;
+    b.classList.toggle('on', i === state.styleIdx);
+    b.onclick = () => { state.styleIdx = i; dirty = true; buildUI(); syncJSON(); };
+    sb.appendChild(b);
+  });
+  buildSliderGroup($('#hoverSliders'), HOVER_CTRL);
+  buildSliderGroup($('#lightSliders'), LIGHT_CTRL);
+  buildSliderGroup($('#stoneSliders'), STONE_CTRL);
+  $('#orbit').textContent = 'Auto-orbit: ' + (state.orbit ? 'On' : 'Off');
+  $('#orbit').classList.toggle('on', state.orbit);
+  syncJSON();
+}
+
+$('#orbit').onclick = () => { state.orbit = !state.orbit; dirty = true; buildUI(); };
+$('#reseed').onclick = () => {
+  state.seedX = Math.round(Math.random() * 5000);
+  state.seedY = Math.round(Math.random() * 5000);
+  dirty = true;
+  syncJSON();
+};
+$('#copy').onclick = async () => {
+  syncJSON();
+  try { await navigator.clipboard.writeText($('#out').value); $('#copy').textContent = 'Copied!'; setTimeout(() => $('#copy').textContent = 'Copy settings', 1200); }
+  catch (e) { $('#out').select(); document.execCommand('copy'); }
+};
+$('#reset').onclick = () => { Object.assign(state, DEFAULTS); dirty = true; buildUI(); };
+buildUI();
+
+let lastT = performance.now(), frames = 0, fpsT = lastT;
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  ensureBake();
+  if (state.orbit) {
+    const a = now * 0.00075;
+    mouse.tx = 0.5 + 0.36 * Math.cos(a);
+    mouse.ty = 0.5 + 0.28 * Math.sin(a * 1.7);
+    dirty = true;
+  }
+  const follow = 1.0 - Math.pow(0.08, dt * 60);
+  mouse.x += (mouse.tx - mouse.x) * follow;
+  mouse.y += (mouse.ty - mouse.y) * follow;
+  const moving = Math.hypot(mouse.tx - mouse.x, mouse.ty - mouse.y) > 0.0003;
+
+  if (dirty || moving) {
+    frames++;
+    const st = STYLES[state.styleIdx];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(P.show.p);
+    [['uBase', cache.base, 0], ['uGeo', cache.geo, 1], ['uSpark', cache.spark, 2],
+     ['uL1', cache.l1, 3], ['uL2', cache.l2, 4], ['uNopal', cache.nopal, 5]].forEach(([name, t, i]) => {
+      gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P.show.u[name], i);
+    });
+    setU(P.show, {
+      uRes: [canvas.width, canvas.height],
+      uLight: [mouse.x * canvas.width, mouse.y * canvas.height],
+      uPtScale: ptScale,
+      uHoverSize: state.hoverSize, uHoverBright: state.hoverBright, uHoverShift: state.hoverShift, uLightZ: state.lightZ,
+      uFireGain: state.fireGain, uPolish: state.polish, uParallax: state.parallax, uAmbient: state.ambient, uHueShift: state.hueShift,
+      uStoneLight: state.stoneLight, uPinScale: state.pinScale, uMilkyScale: state.milkyScale,
+      uSpecMode: st.specMode, uHueOffset: st.hueOffset, uHueSpan: st.hueSpan,
+      uRollAmp: st.rollAmp, uFeatherAmp: st.featherAmp, uGlintAmp: st.glintAmp,
+      uRockPinfire: st.rockPinfire, uPolishOpal: st.polishOpal,
+      uPotchDark: st.potchDark, uPotchMilky: st.potchMilky,
+    });
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    dirty = false;
+  }
+  if (now - fpsT > 500) {
+    $('#fps').textContent = frames ? (Math.round(frames * 1000 / (now - fpsT)) + ' fps') : 'idle';
+    frames = 0; fpsT = now;
+  }
+  requestAnimationFrame(loop);
+}
+if (P) requestAnimationFrame(loop);
+</script>
+</body>
+</html>

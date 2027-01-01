@@ -32,7 +32,10 @@ struct MoireTest {
         for dev in devices {
             let gpu = dev.isLowPower ? "intel" : "amd"
             say("\n=== \(dev.name) ===")
-            for sc in screens { test(dev, sc.w, sc.h, scale: sc.scale, originX: sc.originX, name: "\(gpu)-\(sc.label)", out: out) }
+            for sc in screens {
+                test(dev, sc.w, sc.h, scale: sc.scale, originX: sc.originX, name: "\(gpu)-\(sc.label)", out: out)
+                testBoulderOpal(dev, sc.w, sc.h, scale: sc.scale, name: "\(gpu)-\(sc.label)", out: out)
+            }
         }
         try? lines.joined(separator: "\n").write(to: out.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
         print("\nwrote \(out.path)/report.txt")
@@ -164,6 +167,65 @@ struct MoireTest {
             let cw = min(1400, w), ch = min(1000, h)
             if let crop = img.cropping(to: CGRect(x: (w - cw) / 2, y: (h - ch) / 2, width: cw, height: ch)) {
                 save(crop, maxWidth: 4000, to: out.appendingPathComponent("picked-\(name)-crop1to1.png"))
+            }
+        }
+    }
+
+    static func testBoulderOpal(_ dev: MTLDevice, _ w: Int, _ h: Int, scale: Int, name: String, out: URL) {
+        let s = BoulderOpalSettings()
+        let bgpu: BoulderOpalGPU
+        do { bgpu = try BoulderOpalGPU.get(dev) } catch { say("boulder \(name): FAILED \(error)"); return }
+        guard let target = makeTarget(dev, w, h), let target2 = makeTarget(dev, w, h) else { return }
+
+        func run(_ label: String, _ body: (MTLCommandBuffer) -> Void) -> Double? {
+            guard let cb = bgpu.queue.makeCommandBuffer() else { return nil }
+            body(cb)
+            cb.commit()
+            cb.waitUntilCompleted()
+            if let e = cb.error { say("boulder \(name): GPU error in \(label): \(e)"); return nil }
+            return cb.gpuEndTime - cb.gpuStartTime
+        }
+        func sync(_ cb: MTLCommandBuffer, _ t: MTLTexture) {
+            if let b = cb.makeBlitCommandEncoder() { b.synchronize(resource: t); b.endEncoding() }
+        }
+
+        // 1. One-time pre-bake of static stone + crystal fields
+        var cache: BoulderOpalCache?
+        guard let tBake = run("bake", { cb in
+            cache = bgpu.encodeBake(cb, width: w, height: h, scale: CGFloat(scale), settings: s)
+        }), let cache else { say("boulder \(name): bake failed"); return }
+        say(String(format: "boulder %@: pre-bake (once) %.1f ms GPU", name, tBake * 1000))
+
+        // 2. Live hover timing across 90 cursor positions
+        var tShow: [Double] = []
+        for i in 0..<90 {
+            let a = Double(i) / 90.0 * Double.pi * 2
+            let lx = Float(w) * (0.5 + 0.3 * Float(cos(a)))
+            let ly = Float(h) * (0.5 + 0.25 * Float(sin(a)))
+            if let t = run("show", { cb in
+                bgpu.encodeShow(cb, target: target, cache: cache, scale: CGFloat(scale), lightX: lx, lightY: ly, settings: s)
+            }) { tShow.append(t) }
+        }
+        say("boulder \(name): GPU time per hover frame, whole screen \(stats(tShow))")
+        say(String(format: "boulder %@: GPU busy at 60 / 30 / 0 (idle) fps: %.0f%% / %.0f%% / 0%% (median)",
+                   name, median(tShow) * 60 * 100, median(tShow) * 30 * 100))
+
+        // 3. Verify opal-only hover: move light from left to right; plain stone stays identical while opal shifts
+        _ = run("left")  { cb in bgpu.encodeShow(cb, target: target,  cache: cache, scale: CGFloat(scale), lightX: Float(w) * 0.25, lightY: Float(h) * 0.5, settings: s); sync(cb, target) }
+        _ = run("right") { cb in bgpu.encodeShow(cb, target: target2, cache: cache, scale: CGFloat(scale), lightX: Float(w) * 0.75, lightY: Float(h) * 0.5, settings: s); sync(cb, target2) }
+        if let a = readBack(target), let b = readBack(target2) {
+            let pa = rgba(a), pb = rgba(b)
+            var changed = 0
+            for i in stride(from: 0, to: pa.count, by: 4) where pa[i] != pb[i] || pa[i + 1] != pb[i + 1] || pa[i + 2] != pb[i + 2] {
+                changed += 1
+            }
+            let pct = Double(changed) * 100.0 / Double(w * h)
+            say(String(format: "boulder %@: light left vs right: %.1f%% of pixels changed (opal/veins/pinfire shimmer; %.1f%% plain rock unchanged)",
+                       name, pct, 100.0 - pct))
+            save(a, maxWidth: w > 2000 ? w / 2 : w, to: out.appendingPathComponent("boulder-\(name)-full.png"))
+            let cw = min(1400, w), ch = min(875, h)
+            if let crop = a.cropping(to: CGRect(x: (w - cw) / 2, y: (h - ch) / 2, width: cw, height: ch)) {
+                save(crop, maxWidth: 4000, to: out.appendingPathComponent("boulder-\(name)-crop1to1.png"))
             }
         }
     }

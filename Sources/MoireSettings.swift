@@ -78,10 +78,11 @@ struct MoireSettings {
     var spinSize: Float = 240       // pt: the boost is 5% at this distance
     var spinRest: Double = 0.01     // part of the boost kept while the cursor rests
 
-    /// The colour schemes in the menu bar menu: two ready-made ones, and the colours picked in
-    /// the Colours window. The pattern, cursor and spin stay the same.
+    /// The colour schemes in the menu bar menu: ready-made ones, and the colours picked in
+    /// the Colours window. The pattern, cursor and spin stay the same for the moiré schemes;
+    /// .boulderOpal uses its own fractured-ironstone + Bragg-diffraction opal renderer.
     /// (Raw values are saved in UserDefaults; an old "rainbow" falls back to the default, .colour.)
-    enum Colours: String { case colour, blackAndWhite, custom }
+    enum Colours: String { case colour, blackAndWhite, boulderOpal, custom }
     mutating func apply(_ c: Colours) {
         switch c {
         case .colour:           // the default colours and grading
@@ -92,6 +93,8 @@ struct MoireSettings {
             palette = [0x000000, 0xffffff]
             palSmooth = 0; palShift = 0.28; palEdge = 0
             blend = 0; gap = 0; gamma = 1; contrast = 1; bright = 0; sat = 0
+        case .boulderOpal:      // rendered by BoulderOpalGPU with BoulderOpalSettings
+            break
         case .custom:           // the picked colours: see pick(_:edges:ramps:)
             break
         }

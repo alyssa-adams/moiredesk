@@ -73,7 +73,7 @@ tool() {
     -framework UniformTypeIdentifiers
   codesign --force --sign - "$OUT/$name"
 }
-MOIRE_GPU=(Sources/MoireSettings.swift Sources/MoireShaders.swift Sources/MoireGPU.swift)
+MOIRE_GPU=(Sources/MoireSettings.swift Sources/MoireShaders.swift Sources/MoireGPU.swift Sources/BoulderOpalSettings.swift Sources/BoulderOpalShaders.swift Sources/BoulderOpalGPU.swift)
 MELT_GPU=(Sources/MeltSettings.swift Sources/MeltShaders.swift Sources/MeltRenderer.swift)
 
 quit_running() {
